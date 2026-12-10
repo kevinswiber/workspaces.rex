@@ -10,7 +10,7 @@ It works with fish, zsh, and bash panes. Per-pane behavior (history switching, s
 
 - macOS. The plugin calls `lockf`, `lsof`, and `uuidgen` from the base system.
 - [Rex](https://www.superlogical.com/rex/docs).
-- [lazy.rex](https://github.com/kevinswiber/lazy.rex), or a manual `require("workspaces").setup(opts)` in your `init.lua`, plus lazy.rex's shell hook loaders.
+- [clutch.rex](https://github.com/kevinswiber/clutch.rex), or a manual `require("workspaces").setup(opts)` in your `init.lua`, plus clutch.rex's shell hook loaders.
 - `jq` on the PATH of the shells in workspace panes. The hooks use it.
 - At least one of fish, zsh, or bash. Bash 5 is best-effort (see [Shells](#shells)).
 
@@ -61,13 +61,13 @@ Run **Plugins: Sync**, then `rex config reload`.
 
 ### Shell hooks
 
-The hooks live in `shell/fish/conf.d/rex-workspaces.fish`, `shell/zsh/rex-workspaces.zsh`, and `shell/bash/rex-workspaces.bash`. The spec's `shell` table approves them. List only the shells you use, or approve them in **Plugins: Shell Hooks**. lazy.rex pins each hook by SHA-256 and pauses it if an update changes the file.
+The hooks live in `shell/fish/conf.d/rex-workspaces.fish`, `shell/zsh/rex-workspaces.zsh`, and `shell/bash/rex-workspaces.bash`. The spec's `shell` table approves them. List only the shells you use, or approve them in **Plugins: Shell Hooks**. clutch.rex pins each hook by SHA-256 and pauses it if an update changes the file.
 
-lazy.rex loads approved hooks through a loader that your shell config must source:
+clutch.rex loads approved hooks through a loader that your shell config must source:
 
-- fish, in your fish config: `source "$HOME/.local/share/rex/lazy/shell/init.fish"`
-- zsh, in `~/.zshrc`: `source "${XDG_DATA_HOME:-$HOME/.local/share}/rex/lazy/shell/init.zsh"`
-- bash, in `~/.bashrc`: `source "${XDG_DATA_HOME:-$HOME/.local/share}/rex/lazy/shell/init.bash"`
+- fish, in your fish config: `source "$HOME/.local/share/rex/clutch/shell/init.fish"`
+- zsh, in `~/.zshrc`: `source "${XDG_DATA_HOME:-$HOME/.local/share}/rex/clutch/shell/init.zsh"`
+- bash, in `~/.bashrc`: `source "${XDG_DATA_HOME:-$HOME/.local/share}/rex/clutch/shell/init.bash"`
 
 Panes that were open before you approved a hook need a fresh shell. A workspace pane whose hook isn't loaded prints an error and closes after 10 seconds.
 

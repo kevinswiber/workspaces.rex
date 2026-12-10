@@ -1,5 +1,5 @@
 # workspaces.rex: workspace history, startup, and pane commands in zsh panes.
-# lazy.rex sources this into every interactive zsh. Outside a Rex pane it
+# clutch.rex sources this into every interactive zsh. Outside a Rex pane it
 # returns at once, and each prompt checks one directory until a workspace
 # session exists.
 [[ -o interactive && -n ${REX_BLOCK:-} && -z ${ZSH_EXECUTION_STRING:-} ]] || return 0

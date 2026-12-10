@@ -16,7 +16,7 @@ __rex_ws_bootstrap() {
     add-zsh-hook -d precmd __rex_ws_bootstrap
     unfunction __rex_ws_bootstrap
     if (( ! ${+functions[__rex_ws_pane_start]} )); then
-        print -ru2 -- 'Approve the workspaces.rex zsh hook in Plugins: Shell Hooks, and load lazy.rex in ~/.zshrc, then open a new pane.'
+        print -ru2 -- 'Approve the workspaces.rex zsh hook in Plugins: Shell Hooks, and load clutch.rex in ~/.zshrc, then open a new pane.'
         sleep 10
         exit 1
     fi

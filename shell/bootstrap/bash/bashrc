@@ -1,6 +1,6 @@
 # workspaces.rex starts bash panes with --rcfile set to this file. Load the
 # startup files a login bash reads, as Rex's own panes are login shells, then
-# ~/.bashrc if they didn't load the hook, since lazy.rex's bash loader usually
+# ~/.bashrc if they didn't load the hook, since clutch.rex's bash loader usually
 # goes there. Then start the workspace pane once the hook in
 # shell/bash/rex-workspaces.bash has loaded.
 if [[ -r /etc/profile ]]; then
@@ -31,7 +31,7 @@ elif declare -F __rex_ws_pane_start >/dev/null; then
         __rex_ws_pane_started 0
     fi
 else
-    echo 'Approve the workspaces.rex bash hook in Plugins: Shell Hooks, and load lazy.rex in ~/.bashrc, then open a new pane.' >&2
+    echo 'Approve the workspaces.rex bash hook in Plugins: Shell Hooks, and load clutch.rex in ~/.bashrc, then open a new pane.' >&2
     sleep 10
     exit 1
 fi

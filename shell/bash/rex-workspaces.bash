@@ -1,5 +1,5 @@
 # workspaces.rex: workspace history, startup, and pane commands in bash panes.
-# lazy.rex sources this into every interactive bash. Outside a Rex pane it
+# clutch.rex sources this into every interactive bash. Outside a Rex pane it
 # returns at once, and each prompt checks one directory until a workspace
 # session exists. Bash support is best-effort.
 [[ $- == *i* && -n ${REX_BLOCK:-} ]] || return 0
