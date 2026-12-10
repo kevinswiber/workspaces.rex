@@ -95,6 +95,18 @@ expect("plugin shell is the default", { ["a.json"] = '{"cwd": "~"}' }, function(
 end)
 store.shell = nil
 
+expect("resume service with a command", {
+  ["a.json"] = '{"cwd": "~", "resume_services": [{"pane": "api", "port": 8080, "process": "node", "command": "npm start"}]}',
+}, function(w)
+  assert(w.resume_services[1].command == "npm start")
+end)
+expect_error("resume service job is rejected", {
+  ["a.json"] = '{"cwd": "~", "resume_services": [{"pane": "api", "port": 8080, "process": "node", "job": "api"}]}',
+}, "Use command")
+expect_error("resume service needs a command", {
+  ["a.json"] = '{"cwd": "~", "resume_services": [{"pane": "api", "port": 8080, "process": "node"}]}',
+}, "resume_services requires a command")
+
 local function check(label, fn)
   count = count + 1
   local ok, problem = pcall(fn)

@@ -49,8 +49,6 @@ The hooks clear the variables once they've read them, so nested shells don't rep
 | `shell` | your login shell (`$SHELL`) if it's fish, zsh, or bash; otherwise fish | Shell for workspace panes. A workspace's `"shell"` field overrides it. |
 | `fish`, `zsh`, `bash` | found in the Homebrew and system locations, then the login `PATH` | Each shell's executable. |
 | `rex_cli` | the CLI inside `/Applications/Rex.app`, then `rex` on the login `PATH` | Rex CLI that runs the cleanup watcher. |
-| `resume_launcher` | none | Program that runs named resume jobs as `<launcher> run <job>`. |
-| `jobs` | `{}` | Named resume jobs, keyed by name, each with an optional `ready_port` and `workspace`. |
 
 ## Workspace files
 
@@ -103,7 +101,7 @@ Run **Resume Workspace Services** from the command palette or `rex do resume_wor
 
 Rex can't see a command you've typed at the prompt but not run, so clear the prompt before resuming; otherwise the resume text is appended to it. The text starts with a space, which keeps it out of fish history, and out of zsh history with `setopt hist_ignore_space` and bash history with `HISTCONTROL=ignorespace`.
 
-Set `resume_services` to an array of objects with `pane` (a unique pane label), `port` (the TCP listener to check), `process` (the expected listener’s executable name), and either `command` or `job`. A `job` names an entry in `resume-jobs.json` with the same port. Named jobs need the `resume_launcher` and `jobs` options. If the job specifies a `workspace`, it must match the current one. An optional `environment` object lists shell variables and values that must match before the pane runs the command from the workspace directory. Values starting with `~/` expand to the home directory.
+Set `resume_services` to an array of objects with `pane` (a unique pane label), `port` (the TCP listener to check), `process` (the expected listener’s executable name), and `command`. An optional `environment` object lists shell variables and values that must match before the pane runs the command from the workspace directory. Values starting with `~/` expand to the home directory.
 
 
 ## State

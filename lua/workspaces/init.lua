@@ -6,7 +6,6 @@ local layout = require("workspaces.layout")
 local capture = require("workspaces.capture")
 local services = require("workspaces.services")
 local shells = require("workspaces.shells")
-local jobs = {}
 
 -- Each pane starts the workspace's shell with REXWS_ variables that its hook
 -- reads at startup: the history key, the reload marker to wait for, the
@@ -192,12 +191,10 @@ local function change_workspace(id, run)
 end
 
 -- Options: dir (workspace files), shell (the default shell: fish, zsh, or
--- bash), fish, zsh, and bash (their paths), rex_cli, resume_launcher (for named
--- resume jobs), and jobs (the resume job registry, keyed by name).
+-- bash), fish, zsh, and bash (their paths), and rex_cli.
 function M.setup(opts)
   opts = opts or {}
   store.configure(opts)
-  jobs = opts.jobs or {}
 
   rex.action {
     name = "launch_workspace",
@@ -424,7 +421,7 @@ function M.setup(opts)
         local workspace = session_workspace(id)
         return {
           workspace = workspace.name,
-          services = services.resume(store, workspace, session_view(id), jobs),
+          services = services.resume(workspace, session_view(id)),
         }
       end)
       if ctx.origin == "palette" or ctx.origin == "key" then

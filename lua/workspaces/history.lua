@@ -12,7 +12,6 @@ M.history = M.state .. "/history"
 M.rex_cli = nil
 M.fish = nil
 M.shell = "fish"
-M.resume_launcher = nil
 
 -- Workspace panes run one of these shells.
 M.shells = { fish = true, zsh = true, bash = true }
@@ -73,7 +72,6 @@ function M.configure(opts)
   M.fish = M.shell_path("fish")
   M.rex_cli = opts.rex_cli and expand(opts.rex_cli)
     or find("rex", { "/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex" })
-  if opts.resume_launcher then M.resume_launcher = expand(opts.resume_launcher) end
 end
 
 -- Finds a shell's executable once, from the plugin option, the usual install

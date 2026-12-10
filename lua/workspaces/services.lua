@@ -14,10 +14,9 @@ function M.validate(services, path)
     check(type(index) == "number" and index >= 1 and index <= #services and type(service) == "table",
       "resume_services entries must be objects")
     check(type(service.pane) == "string" and service.pane:match("%S"), "resume_services requires a pane label")
-    local command = type(service.command) == "string" and service.command:match("%S") and not service.command:find("%z")
-    local job = type(service.job) == "string" and service.job:match("^[a-z0-9][a-z0-9-]*$")
-    check((command and service.job == nil) or (job and service.command == nil),
-      "resume_services requires exactly one command or named job")
+    check(service.job == nil, "resume_services no longer supports job. Use command.")
+    check(type(service.command) == "string" and service.command:match("%S") and not service.command:find("%z"),
+      "resume_services requires a command")
     check(type(service.port) == "number" and service.port % 1 == 0 and service.port >= 1 and service.port <= 65535,
       "resume_services requires a TCP port")
     check(type(service.process) == "string" and service.process:match("^[%w_.-]+$"),
@@ -127,18 +126,7 @@ local function request(block, service, workspace, command)
   return "Resume command sent"
 end
 
-local function service_command(store, service, workspace, jobs)
-  if not service.job then return service.command end
-  local job = jobs[service.job]
-  if not job or job.ready_port ~= service.port or (job.workspace and job.workspace ~= workspace.name) then
-    return nil, "Named job must match this workspace and port"
-  end
-  local launcher = store.resume_launcher
-  if not launcher then return nil, "Set resume_launcher to run named jobs" end
-  return shells.quote(workspace.shell, launcher) .. " run " .. service.job
-end
-
-function M.resume(store, workspace, view, jobs)
+function M.resume(workspace, view)
   assert(workspace.resume_services, "This workspace has no services configured for resume.")
   local server, err = rex.call("server.status")
   if not server then error(err, 0) end
@@ -148,8 +136,7 @@ function M.resume(store, workspace, view, jobs)
     local block = panes[service.pane]
     local status
     if block then
-      local command, command_err = service_command(store, service, workspace, jobs)
-      status = command and request(block, service, workspace, command) or command_err
+      status = request(block, service, workspace, service.command)
     elseif block == false then
       status = "More than one local terminal pane has this label"
     else
