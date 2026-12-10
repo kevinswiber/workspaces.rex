@@ -220,6 +220,13 @@ Set `shell` in a workspace file, or the plugin's `shell` option, to choose which
 
 Session records and history markers live in `${XDG_STATE_HOME:-~/.local/state}/rex/workspaces/`. Isolated histories live in fish's data directory (`${XDG_DATA_HOME:-~/.local/share}/fish`) for fish, and in the state directory's `history/` subdirectory for zsh and bash. All are named after the Rex session (`ws_<session>`). A background watcher removes them when the session closes. **Preview Workspace History Cleanup** lists any left behind.
 
+## Security and trust
+
+- **Workspace files run shell commands.** `startup`, `pane_commands`, and `resume_services` commands are run by your shell, or typed into it, with your permissions. Treat a workspace file like a shell script, and only use files you trust. Seeded history is not run, but a seeded command is one Up away from running.
+- **Hooks act only in Rex panes.** Each hook returns at once unless the shell is interactive and inside a Rex pane (`REX_BLOCK` is set). Even then it changes behavior only in a session launched from a workspace, or in the `quick-terminal` session while a workspace is running. Shells outside Rex, and other Rex sessions, are left alone.
+- **State is private.** Records, history markers, and the `history/` subdirectory live under `${XDG_STATE_HOME:-~/.local/state}/rex/workspaces` with mode 700. The plugin and the zsh and bash hooks set that mode each time they use the directory. Isolated history files for zsh and bash are mode 600. Isolated fish history is kept by fish in its own data directory, under fish's permissions.
+- **Service resume types text into a pane.** It only types when the pane's foreground process is the workspace's shell. It can't see text already typed at the prompt, so clear the prompt first.
+
 ## Tests
 
 The spec runs standalone, with a small stand-in for the parts of Rex's API it uses:
