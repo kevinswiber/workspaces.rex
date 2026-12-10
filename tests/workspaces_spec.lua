@@ -270,6 +270,16 @@ check("pane_commands with none configured", function()
   matcher.finish()
 end)
 
+check("private_dir sets mode 700 on new and existing directories", function()
+  local history = require("workspaces.history")
+  local path = dir .. "/state/nested"
+  history.private_dir(path)
+  assert(rex.exec({ "/usr/bin/find", path, "-maxdepth", "0", "-perm", "700" }).stdout:find(path, 1, true))
+  run({ "/bin/chmod", "755", path })
+  history.private_dir(path)
+  assert(rex.exec({ "/usr/bin/find", path, "-maxdepth", "0", "-perm", "700" }).stdout:find(path, 1, true))
+end)
+
 if stubbed then
   check("stub rex.exec", function()
     local ok = rex.exec({ "/bin/sh", "-c", 'printf "%s|" "$1"; echo oops >&2; exit 3', "sh", "it's a \"test\"" })

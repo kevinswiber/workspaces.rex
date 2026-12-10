@@ -192,6 +192,8 @@ local function append_file(path, text)
   local wrote, write_err = file:write(text)
   local closed, close_err = file:close()
   if not wrote or not closed then error(write_err or close_err, 0) end
+  -- History can hold secrets typed on a command line.
+  rex.exec({ "/bin/chmod", "600", path })
 end
 
 -- The history file a shell keeps when no workspace isolates it.
@@ -225,7 +227,10 @@ function M.prepare_history(store, key, history, shell)
   shell = shell or "fish"
   local started = os.time()
   local path = store.history_file(shell, key)
-  if shell ~= "fish" then store.exec({ "/bin/mkdir", "-p", "-m", "700", store.history }) end
+  if shell ~= "fish" then
+    store.private_dir(store.state)
+    store.private_dir(store.history)
+  end
   if history.inherit then
     local shared = shared_history(store, shell)
     local exists = rex.exec({ "/bin/test", "-f", shared })

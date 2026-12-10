@@ -97,6 +97,13 @@ function M.exec(argv)
   return result.stdout
 end
 
+-- Creates a state directory with mode 700. mkdir -m leaves the mode of a
+-- directory that already exists alone, so chmod it as well.
+function M.private_dir(path)
+  M.exec({ "/bin/mkdir", "-p", "-m", "700", path })
+  M.exec({ "/bin/chmod", "700", path })
+end
+
 function M.session_key(id)
   local suffix = type(id) == "string" and id:match("^session:([%da-f%-]+)$")
   if suffix and #suffix == 36 then
@@ -139,7 +146,7 @@ end
 function M.start(id)
   local active = M.active(id)
   if active then return active end
-  M.exec({ "/bin/mkdir", "-p", "-m", "700", M.state })
+  M.private_dir(M.state)
   local key = M.fresh_key(id)
   local pending = pending_history(id, key)
   -- A hard link publishes the fully written marker without replacing a
@@ -212,7 +219,7 @@ function M.remove_record(id)
 end
 
 function M.watch()
-  M.exec({ "/bin/mkdir", "-p", "-m", "700", M.state })
+  M.private_dir(M.state)
   local handle, err = rex.exec.start({
     "/usr/bin/lockf", "-ks", "-t", "0", M.state .. "/watcher.lock",
     M.rex_cli, "--autostart=false", "do", watch_script, "--all",

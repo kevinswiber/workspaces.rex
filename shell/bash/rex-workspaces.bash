@@ -60,6 +60,7 @@ __rex_ws_history_apply() {
         history -c
         if [[ -n $file ]]; then
             command mkdir -p -m 700 -- "$__rex_ws_state/history" 2>/dev/null
+            command chmod 700 -- "$__rex_ws_state/history" 2>/dev/null
             HISTFILE=$file
             [[ -f $file ]] && history -r
         else
