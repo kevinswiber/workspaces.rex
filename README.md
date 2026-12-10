@@ -83,7 +83,7 @@ Use `pane_commands` to run commands once in selected panes after startup. Each k
 
 ```json
 "pane_commands": {
-  "Port forward": ["kubectl port-forward svc/northwind-systems 8080"]
+  "Port forward": ["kubectl port-forward svc/api 8080"]
 }
 ```
 
