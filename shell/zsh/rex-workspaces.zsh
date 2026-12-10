@@ -16,16 +16,14 @@ __rex_ws_cli() {
     command "$cli" --autostart=false "$@"
 }
 
-# Sets __rex_ws_session_key (ws_<session>) and __rex_ws_session_label for this
-# pane, once per pane.
+# Sets __rex_ws_session_key (ws_<session>) for this pane, once per pane.
 __rex_ws_session() {
     [[ ${__rex_ws_session_block-} == "$REX_BLOCK" ]] && return 0
-    local out
-    out=$(__rex_ws_cli --timeout 1s session inspect "$REX_BLOCK" --json 2>/dev/null \
-        | command jq -r '(.session_id | select(test("^session:[A-Za-z0-9-]+$")) | sub("^session:"; "ws_") | gsub("-"; "_")), (.label // "")' 2>/dev/null)
-    local -a lines=("${(@f)out}")
-    [[ -n ${lines[1]-} ]] || return 1
-    typeset -g __rex_ws_session_key=${lines[1]} __rex_ws_session_label=${lines[2]-} __rex_ws_session_block=$REX_BLOCK
+    local key
+    key=$(__rex_ws_cli --timeout 1s session inspect "$REX_BLOCK" --json 2>/dev/null \
+        | command jq -r '.session_id | select(test("^session:[A-Za-z0-9-]+$")) | sub("^session:"; "ws_") | gsub("-"; "_")' 2>/dev/null)
+    [[ -n $key ]] || return 1
+    typeset -g __rex_ws_session_key=$key __rex_ws_session_block=$REX_BLOCK
 }
 
 # With a key, switches to that isolated history; an empty key keeps no history
@@ -65,21 +63,14 @@ __rex_ws_history_apply() {
     fi
 }
 
-# Prints the key and workspace name of the newest live workspace session.
-__rex_ws_quick_join() {
-    local live
-    live=$(__rex_ws_cli --timeout 1s ls --json 2>/dev/null \
-        | command jq -r '.sessions[].session_id | select(test("^session:[A-Za-z0-9-]+$")) | sub("^session:"; "ws_") | gsub("-"; "_")' 2>/dev/null)
-    [[ -n $live ]] || return 1
-    local record key
-    for record in "$__rex_ws_state"/ws_*.json(Nom); do
-        key=${record:t:r}
-        [[ $'\n'$live$'\n' == *$'\n'$key$'\n'* ]] || continue
-        print -r -- "$key"
-        command jq -r '.name // empty' "$record" 2>/dev/null
-        return 0
-    done
-    return 1
+# Prints the session key in this pane's join file, if it names a workspace session.
+__rex_ws_join_target() {
+    local file=$__rex_ws_state/joins/${REX_BLOCK//[^A-Za-z0-9_-]/_} key MATCH MBEGIN MEND
+    [[ -f $file ]] || return 1
+    IFS= read -r key <"$file" || [[ -n $key ]] || return 1
+    [[ $key =~ '^ws_[0-9a-f]{8}_[0-9a-f]{4}_[0-9a-f]{4}_[0-9a-f]{4}_[0-9a-f]{12}$' ]] || return 1
+    [[ -f $__rex_ws_state/$key.json ]] || return 1
+    print -r -- "$key"
 }
 
 # Runs the workspace startup in a new pane when the workspace asks for it.
@@ -96,21 +87,18 @@ __rex_ws_new_pane_startup() {
     (( code == 0 )) || print -ru2 -- "Workspace startup exited with status $code."
 }
 
-# Applies the session's history, and in a new pane joins the quick terminal to
-# a workspace or runs the workspace's startup.
+# Applies the session's history, or the history of the workspace this pane
+# joined, and runs the workspace's startup in a new or newly joined pane.
 __rex_ws_sync() {
     local new_pane=${1-}
     __rex_ws_session || return 0
-    local key=$__rex_ws_session_key
-    if [[ -n ${__rex_quick_ws_key-} ]]; then
-        key=$__rex_quick_ws_key
-    elif [[ -n $new_pane && $__rex_ws_session_label == quick-terminal ]]; then
-        local -a joined=("${(@f)$(__rex_ws_quick_join)}")
-        if [[ -n ${joined[1]-} ]]; then
-            export __rex_quick_ws_key=${joined[1]}
-            key=${joined[1]}
-            [[ -n ${joined[2]-} ]] && print -r -- "Quick terminal joined the workspace ${joined[2]}."
-        fi
+    local key=$__rex_ws_session_key joined
+    joined=$(__rex_ws_join_target)
+    if [[ -n $joined ]]; then
+        key=$joined
+    elif [[ -n ${__rex_ws_joined-} ]]; then
+        unset __rex_ws_joined
+        print -r -- 'Left the workspace.'
     fi
 
     local marker=$__rex_ws_state/$key name tail
@@ -128,6 +116,15 @@ __rex_ws_sync() {
         __rex_ws_history_apply
     fi
 
+    if [[ -n $joined ]]; then
+        # The first prompt after a join runs the workspace's startup once. The
+        # variable is exported so a startup that hands off to a new zsh keeps it.
+        [[ ${__rex_ws_joined-} == "$REX_BLOCK:$key" ]] && return 0
+        export __rex_ws_joined=$REX_BLOCK:$key
+        print -r -- "Joined the workspace $(command jq -r '.name // empty' "$marker.json" 2>/dev/null)."
+        __rex_ws_new_pane_startup "$marker.json"
+        return 0
+    fi
     [[ -n $new_pane && -f $marker.json ]] || return 0
     __rex_ws_cli --timeout 2s do workspace_ensure_history_watcher -s "$REX_BLOCK" >/dev/null 2>&1 &!
     __rex_ws_new_pane_startup "$marker.json"
@@ -240,6 +237,7 @@ __rex_ws_precmd() {
     fi
     local -a enabled=("$__rex_ws_state"/ws_*(N))
     if (( ! ${#enabled} )); then
+        unset __rex_ws_joined
         __rex_ws_history_apply
         return 0
     fi

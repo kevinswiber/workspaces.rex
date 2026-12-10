@@ -280,6 +280,49 @@ check("private_dir sets mode 700 on new and existing directories", function()
   assert(rex.exec({ "/usr/bin/find", path, "-maxdepth", "0", "-perm", "700" }).stdout:find(path, 1, true))
 end)
 
+local join = require("workspaces.join")
+local key_a = "ws_01a25e39_a0e8_7ccc_9e39_ce932cf7d531"
+check("join file paths", function()
+  assert(join.file_name("block:01a25e39-a0e9-71a5-aa8f-51a939f9868f") == "block_01a25e39-a0e9-71a5-aa8f-51a939f9868f")
+  assert(join.file_name("a/../b c") == "a____b_c")
+  assert(join.path({ state = "/s" }, "block:x") == "/s/joins/block_x")
+  assert(not pcall(join.file_name, nil) and not pcall(join.file_name, ""))
+end)
+check("join file contents", function()
+  assert(join.parse(key_a .. "\n") == key_a and join.parse(key_a) == key_a)
+  assert(join.parse("ws_01a25e39") == nil and join.parse("../" .. key_a) == nil and join.parse(nil) == nil)
+  assert(join.parse(key_a .. "x\n") == nil and join.parse("ws_01A25E39_a0e8_7ccc_9e39_ce932cf7d531") == nil)
+end)
+check("join chooses the newest live session of a workspace", function()
+  local candidates = join.sort({
+    { session_id = "session:01a25e2e-0000-7000-8000-000000000000", name = "api" },
+    { session_id = "session:01a25e39-0000-7000-8000-000000000000", name = "web" },
+    { session_id = "session:01a25e40-0000-7000-8000-000000000000", name = "api" },
+  })
+  assert(candidates[1].session_id:find("01a25e40", 1, true) and candidates[3].session_id:find("01a25e2e", 1, true))
+  assert(join.choose(candidates, "api").session_id:find("01a25e40", 1, true))
+  assert(join.choose(candidates, "web").name == "web")
+  local ok, err = pcall(join.choose, candidates, "db")
+  assert(not ok and err:find("No running session of the workspace db", 1, true), err)
+end)
+check("join refuses the pane's own session", function()
+  local target = { session_id = "session:a", name = "api" }
+  local ok, err = pcall(join.check, target, "session:a")
+  assert(not ok and err:find("already in the workspace api", 1, true), err)
+  assert(join.check(target, "session:b") == target and join.check(target, nil) == target)
+end)
+check("join writes a private file", function()
+  local state = dir .. "/joinstate"
+  local fake = { state = state, exec = run, private_dir = require("workspaces.history").private_dir }
+  local path = join.write(fake, "block:x", key_a)
+  assert(path == state .. "/joins/block_x" and join.read(fake, "block:x") == key_a)
+  assert(rex.exec({ "/usr/bin/find", path, "-perm", "600" }).stdout:find(path, 1, true))
+  assert(rex.exec({ "/usr/bin/find", state .. "/joins", "-maxdepth", "0", "-perm", "700" }).stdout ~= "")
+  assert(not pcall(join.write, fake, "block:x", "ws_bad"))
+  join.remove(fake, "block:x")
+  assert(join.read(fake, "block:x") == nil)
+end)
+
 if stubbed then
   check("stub rex.exec", function()
     local ok = rex.exec({ "/bin/sh", "-c", 'printf "%s|" "$1"; echo oops >&2; exit 3', "sh", "it's a \"test\"" })

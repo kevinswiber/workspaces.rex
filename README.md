@@ -175,7 +175,13 @@ Use `pane_commands` to run commands once in selected panes after startup. Each k
 
 A pane listed in `pane_commands` runs the workspace's startup from that pane's working directory. An empty list opens an initialized prompt. The hook prints each command line with a `+ ` prefix before running it and stops at the first failure. In fish, the failed command's exit code is available as `$status` at the first prompt. Rex reports **Working** while the list runs, then **Done** or **Error** when it finishes. Pressing Ctrl+C clears the indicator. Configure these indicators in **Settings → Notifications → Program Activity**.
 
-The quick terminal joins the newest running workspace. When a new quick terminal's shell starts in the session Rex labels `quick-terminal`, it takes that workspace's history, if isolated, and runs its startup in the workspace directory. Its first line names the workspace it joined. Launch the workspace before opening the quick terminal. An already-open quick terminal shell is left alone, so type `exit` and reopen it. Each shell keeps its own isolated history files, so the quick terminal shares the workspace's history only when it runs the workspace's shell. To keep it on top, turn off **Settings → Interface → Quick Terminal → Close when focus is lost**.
+## Joining a workspace
+
+**Join Workspace…** lets a pane outside a workspace session work in a running workspace. Run it from the pane, pick a workspace session (the newest are listed first), then press Enter in the pane. At its next prompt the pane prints `Joined the workspace <name>.`, takes the workspace's history if it is isolated, and runs its startup in the workspace directory when the workspace sets `startup_in_new_panes`. With `exit_with_startup`, the startup replaces the pane's shell, as it does in a new pane. `rex do workspace_join workspace=<name> -s <session> -b <block>` joins the newest running session of that workspace without the picker.
+
+**Leave Workspace** undoes it: at the pane's next prompt it prints `Left the workspace.` and returns to its own history. A pane also leaves when the workspace session closes. It can't join the workspace session it's already in.
+
+This is how to use a workspace from the quick terminal: open it, run **Join Workspace…**, and press Enter. Each shell keeps its own isolated history files, so a joined pane shares the workspace's history only when it runs the workspace's shell. To keep the quick terminal on top, turn off **Settings → Interface → Quick Terminal → Close when focus is lost**.
 
 ## Layouts
 
@@ -198,6 +204,8 @@ Every action is in the command palette under the **Workspace** category and runs
 | Launch Workspace… | `launch_workspace` | Opens a workspace as a new session. Takes `workspace=<name>` to skip the picker. |
 | Save Layout to Workspace… | `save_workspace_layout` | Writes the session's tabs and panes into a workspace file. |
 | Save History to Workspace… | `save_workspace_history` | Lists the 200 most recent commands in the session's isolated history. The ones you choose become the workspace's `seed`, and a workspace with no `history` becomes isolated. |
+| Join Workspace… | `workspace_join` | Uses a running workspace's history and startup in this pane, from its next prompt. Works from any pane, including the quick terminal. Takes `workspace=<name>` to skip the picker. See [Joining a workspace](#joining-a-workspace). |
+| Leave Workspace | `workspace_leave` | Returns a joined pane to its own history at its next prompt. |
 | Show Workspace | `workspace_info` | Shows the session's workspace, its `history_mode`, and whether isolated history is active. |
 | Isolate Session History | `workspace_isolate_history` | Switches any session's panes to isolated history at their next prompt. |
 | Use Shared History | `workspace_share_history` | Switches the panes back to their previous history at their next prompt. |
@@ -205,7 +213,7 @@ Every action is in the command palette under the **Workspace** category and runs
 | Reload Workspace… | `reload_workspace` | Replaces the session's tabs with the workspace layout and reruns startup, after a confirmation. |
 | Resume Workspace Services | `resume_workspace_services` | Restarts missing services in their panes. |
 | Start Workspace History Cleanup Watcher | `workspace_ensure_history_watcher` | Starts the background watcher that deletes a closed session's files, if the session has any. |
-| Preview Workspace History Cleanup | `workspace_clean_history` | Lists files left behind by closed sessions. Add `apply=true` to delete them. |
+| Preview Workspace History Cleanup | `workspace_clean_history` | Lists files left behind by closed sessions and panes. Add `apply=true` to delete them. |
 
 **Save History to Workspace…** works with any of the three shells. Its list shows commands typed in the session first, then the seed, then inherited history, each labelled.
 
@@ -218,13 +226,13 @@ Set `shell` in a workspace file, or the plugin's `shell` option, to choose which
 
 ## State and cleanup
 
-Session records and history markers live in `${XDG_STATE_HOME:-~/.local/state}/rex/workspaces/`. Isolated histories live in fish's data directory (`${XDG_DATA_HOME:-~/.local/share}/fish`) for fish, and in the state directory's `history/` subdirectory for zsh and bash. All are named after the Rex session (`ws_<session>`). A background watcher removes them when the session closes. **Preview Workspace History Cleanup** lists any left behind.
+Session records and history markers live in `${XDG_STATE_HOME:-~/.local/state}/rex/workspaces/`. Isolated histories live in fish's data directory (`${XDG_DATA_HOME:-~/.local/share}/fish`) for fish, and in the state directory's `history/` subdirectory for zsh and bash. All are named after the Rex session (`ws_<session>`). Join files live in the state directory's `joins/` subdirectory, one per joined pane, named after the pane's block ID and holding the joined session's `ws_<session>`. A background watcher removes a session's files, and the join files that point at it, when the session closes. **Preview Workspace History Cleanup** lists any left behind.
 
 ## Security and trust
 
 - **Workspace files run shell commands.** `startup`, `pane_commands`, and `resume_services` commands are run by your shell, or typed into it, with your permissions. Treat a workspace file like a shell script, and only use files you trust. Seeded history is not run, but a seeded command is one Up away from running.
-- **Hooks act only in Rex panes.** Each hook returns at once unless the shell is interactive and inside a Rex pane (`REX_BLOCK` is set). Even then it changes behavior only in a session launched from a workspace, or in the `quick-terminal` session while a workspace is running. Shells outside Rex, and other Rex sessions, are left alone.
-- **State is private.** Records, history markers, and the `history/` subdirectory live under `${XDG_STATE_HOME:-~/.local/state}/rex/workspaces` with mode 700. The plugin and the zsh and bash hooks set that mode each time they use the directory. Isolated history files for zsh and bash are mode 600. Isolated fish history is kept by fish in its own data directory, under fish's permissions.
+- **Hooks act only in Rex panes.** Each hook returns at once unless the shell is interactive and inside a Rex pane (`REX_BLOCK` is set). Even then it changes behavior only in a session launched from a workspace, or in a pane you joined to one with **Join Workspace…**. Shells outside Rex, and other Rex sessions, are left alone.
+- **State is private.** Records, history markers, join files, and the `history/` and `joins/` subdirectories live under `${XDG_STATE_HOME:-~/.local/state}/rex/workspaces` with mode 700. The plugin and the zsh and bash hooks set that mode each time they use the directory. Isolated history files for zsh and bash, and join files, are mode 600. Isolated fish history is kept by fish in its own data directory, under fish's permissions.
 - **Service resume types text into a pane.** It only types when the pane's foreground process is the workspace's shell. It can't see text already typed at the prompt, so clear the prompt first.
 
 ## Tests

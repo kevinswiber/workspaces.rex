@@ -51,28 +51,29 @@ function __rex_ws_history_apply
     end
 end
 
-function __rex_quick_terminal_workspace --argument-names state_dir
-    # Prints the session key and workspace name of the newest live workspace session.
-    set -l live (__rex_ws_cli --timeout 1s ls --json 2>/dev/null | command jq -r '.sessions[].session_id | select(test("^session:[A-Za-z0-9-]+$")) | sub("^session:"; "ws_") | gsub("-"; "_")' 2>/dev/null)
-    set -q live[1]; or return 1
-    for record in (command ls -t -- "$state_dir"/ws_*.json 2>/dev/null)
-        set -l key (path change-extension '' -- (path basename -- "$record"))
-        contains -- "$key" $live; or continue
-        printf '%s\n' "$key"
-        command jq -r '.name // empty' "$record" 2>/dev/null
-        return 0
-    end
-    return 1
+function __rex_ws_join_target --argument-names state_dir
+    # Prints the session key in this pane's join file, if it names a workspace session.
+    set -l file "$state_dir/joins/"(string replace -ar '[^A-Za-z0-9_-]' _ -- "$REX_BLOCK")
+    test -f "$file"; or return 1
+    read -l key <"$file"; or return 1
+    string match -qr '^ws_[0-9a-f]{8}_[0-9a-f]{4}_[0-9a-f]{4}_[0-9a-f]{4}_[0-9a-f]{12}$' -- "$key"; or return 1
+    test -f "$state_dir/$key.json"; or return 1
+    printf '%s\n' "$key"
 end
 
-function __rex_ws_new_pane_startup --argument-names record
+function __rex_ws_new_pane_startup --argument-names record joined
     # Runs the workspace startup in a new pane when the workspace asks for it.
+    # A restored pane returns to its directory afterwards, unless it just joined.
+    set -l restored
+    if test -z "$joined"; and test "$REX_FISH_RESTORED_BLOCK" = "$REX_BLOCK"
+        set restored 1
+    end
     set -l startup (command jq -j '.startup | objects | .cwd, "\u0000", .command, "\u0000", (.handoff | tostring), "\u0000"' "$record" 2>/dev/null | string split0)
     set -q startup[3]; or return
     set -l previous_cwd "$PWD"
     builtin cd -- "$startup[1]"; or return
     if test "$startup[3]" = true
-        if test "$REX_FISH_RESTORED_BLOCK" = "$REX_BLOCK"
+        if set -q restored[1]
             set -gx __rex_ws_handoff_cwd "$previous_cwd"
             set -gx __rex_ws_handoff_block "$REX_BLOCK"
         end
@@ -81,7 +82,7 @@ function __rex_ws_new_pane_startup --argument-names record
     end
     eval "$startup[2]"
     or printf 'Workspace startup exited with status %s.\n' $status >&2
-    if test "$REX_FISH_RESTORED_BLOCK" = "$REX_BLOCK"
+    if set -q restored[1]
         builtin cd -- "$previous_cwd"
     end
 end
@@ -93,6 +94,7 @@ function __rex_ws_sync
     set -l state_dir (__rex_ws_state_dir)
     set -l enabled "$state_dir"/ws_*
     if not set -q enabled[1]
+        set -e __rex_ws_joined
         set -eg __rex_ws_record
         __rex_ws_history_apply
         return
@@ -105,18 +107,14 @@ function __rex_ws_sync
         return
     end
 
-    # The quick terminal is a session of its own. A new one joins the newest
-    # running workspace: its history, and its startup in the workspace directory.
-    if set -q __rex_quick_ws_key[1]
-        set history_key $__rex_quick_ws_key
-    else if contains -- --new-pane $argv
-        and test (printf '%s' "$session" | command jq -r '.label // empty' 2>/dev/null) = quick-terminal
-        set -l joined (__rex_quick_terminal_workspace "$state_dir")
-        if set -q joined[1]
-            set -gx __rex_quick_ws_key $joined[1]
-            set history_key $joined[1]
-            test -n "$joined[2]"; and printf 'Quick terminal joined the workspace %s.\n' "$joined[2]"
-        end
+    # Join Workspace leaves a join file for this pane that names another
+    # workspace session. Its history and record replace the pane's own.
+    set -l joined (__rex_ws_join_target "$state_dir")
+    if set -q joined[1]
+        set history_key $joined[1]
+    else if set -q __rex_ws_joined
+        set -e __rex_ws_joined
+        echo 'Left the workspace.'
     end
 
     set -l ws_key "$history_key"
@@ -142,6 +140,15 @@ function __rex_ws_sync
         return
     end
     set -g __rex_ws_record "$record"
+    if set -q joined[1]
+        # The first prompt after a join runs the workspace's startup once. The
+        # variable is exported so a startup that hands off to a new fish keeps it.
+        test "$__rex_ws_joined" = "$REX_BLOCK:$ws_key"; and return
+        set -gx __rex_ws_joined "$REX_BLOCK:$ws_key"
+        printf 'Joined the workspace %s.\n' (command jq -r '.name // empty' "$record" 2>/dev/null)
+        __rex_ws_new_pane_startup "$record" joined
+        return
+    end
     if contains -- --new-pane $argv
         if test "$REX_FISH_RESTORED_BLOCK" = "$REX_BLOCK"
             __rex_ws_cli --timeout 2s do workspace_ensure_history_watcher -s "$REX_BLOCK" >/dev/null 2>&1 &

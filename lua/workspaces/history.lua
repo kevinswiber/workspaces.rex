@@ -1,3 +1,4 @@
+local join = require("workspaces.join")
 local M = {}
 local home = assert(os.getenv("HOME"))
 local function xdg(name, fallback)
@@ -241,8 +242,8 @@ end
 
 local session_suffix = "([%da-f]+_[%da-f]+_[%da-f]+_[%da-f]+_[%da-f]+)"
 
--- Paths are matched by session suffix: ws_ markers and records, and their
--- fish, zsh, and bash history files.
+-- Paths are matched by session suffix: ws_ markers and records, their fish,
+-- zsh, and bash history files, and join files that point at the session.
 function M.cleanup(apply, destroyed)
   local candidates = {}
   local function add(path, suffix)
@@ -262,6 +263,21 @@ function M.cleanup(apply, destroyed)
     local suffix, token = path:match(marker .. "_([%da-f]+)%.[a-z]+_history$")
     if token and #token == 32 then add(path, suffix) end
   end
+  -- Join files name the session a pane joined. A manual cleanup also removes
+  -- those whose pane is gone, and ones that aren't valid.
+  local joins = false
+  for _, path in ipairs(list(join.dir(M), "*")) do
+    local name = path:match("/([^/]+)$")
+    local file = io.open(path, "r")
+    local key = file and join.parse(file:read("*a") or "")
+    if file then file:close() end
+    if name:match("%.tmp$") or not key then
+      if not destroyed then candidates[#candidates + 1] = { path = path, stale = true } end
+    elseif not destroyed or key == destroyed then
+      candidates[#candidates + 1] = { path = path, suffix = key:sub(4), block = name }
+      joins = true
+    end
+  end
   if #candidates == 0 then return {} end
   -- Take the session snapshot after collecting files. A just-created session
   -- may publish a marker while cleanup is collecting the candidates.
@@ -273,9 +289,11 @@ function M.cleanup(apply, destroyed)
     if key then live[key:sub(4)] = true end
   end
 
+  local blocks = joins and not destroyed and join.live_blocks(result.sessions or {})
+
   local paths = {}
   for _, candidate in ipairs(candidates) do
-    if not live[candidate.suffix] then
+    if candidate.stale or not live[candidate.suffix] or (candidate.block and blocks and not blocks[candidate.block]) then
       paths[#paths + 1] = candidate.path
       if apply then M.exec({ "/bin/rm", "-f", candidate.path }) end
     end

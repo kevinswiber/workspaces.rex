@@ -6,6 +6,7 @@ local layout = require("workspaces.layout")
 local capture = require("workspaces.capture")
 local services = require("workspaces.services")
 local shells = require("workspaces.shells")
+local join = require("workspaces.join")
 
 -- Each pane starts the workspace's shell with REXWS_ variables that its hook
 -- reads at startup: the history key, the reload marker to wait for, the
@@ -281,6 +282,63 @@ function M.setup(opts)
       return {
         session_id = ctx.session_id, workspace = record and record.name, history_mode = record and record.history_mode,
         history_active = history_active, message = message,
+      }
+    end,
+  }
+
+  rex.action {
+    name = "workspace_join",
+    title = "Join Workspace…",
+    description = "Use a running workspace's history and startup in this pane, from its next prompt.",
+    category = "Workspace",
+    args = { workspace = "string?" },
+    run = function(ctx, args)
+      local block_id = ctx.block_id
+      join.file_name(block_id)
+      local candidates = join.candidates(store)
+      if #candidates == 0 then error("No workspace session is running.", 0) end
+      local target
+      if args.workspace then
+        target = join.choose(candidates, args.workspace)
+      else
+        local items = {}
+        for _, candidate in ipairs(candidates) do
+          items[#items + 1] = {
+            id = candidate.key, title = candidate.name, subtitle = candidate.label or candidate.cwd, icon = "terminal",
+          }
+        end
+        local choice, reason, detail = rex.ui.pick { title = "Join Workspace", items = items }
+        if not choice then
+          if reason == "cancelled" then return end
+          error("Could not open the workspace picker: " .. (detail or reason or "no selection"), 0)
+        end
+        for _, candidate in ipairs(candidates) do
+          if candidate.key == choice then target = candidate end
+        end
+        if not target then error("That workspace session has closed.", 0) end
+      end
+      join.check(target, ctx.session_id)
+      store.watch()
+      join.write(store, block_id, target.key)
+      return {
+        workspace = target.name, session_id = target.session_id, block_id = block_id,
+        message = "The pane joins " .. target.name .. " at its next prompt. Press Enter in it.",
+      }
+    end,
+  }
+
+  rex.action {
+    name = "workspace_leave",
+    title = "Leave Workspace",
+    description = "Stop using a joined workspace in this pane, from its next prompt.",
+    category = "Workspace",
+    run = function(ctx)
+      local block_id = ctx.block_id
+      local key = join.read(store, block_id)
+      join.remove(store, block_id)
+      return {
+        block_id = block_id, left = key ~= nil,
+        message = key and "The pane leaves the workspace at its next prompt." or "This pane hasn't joined a workspace.",
       }
     end,
   }
