@@ -1,13 +1,47 @@
 # workspaces.rex
 
-A [Rex](https://www.superlogical.com/rex/docs) plugin that launches sessions from workspace files. A workspace is a JSON file in `workspaces/` that describes a session: its tabs and panes, the shell they run, working directories, a startup command, commands to run once in particular panes, services to resume, and how the session uses shell history. **Launch Workspace…** opens one as a new Rex session labelled with its `title`.
+A [Rex](https://www.superlogical.com/rex/docs) plugin that launches sessions from workspace files.
+
+A workspace is a JSON file that describes a Rex session: its tabs, splits, and floating panes, the shell they run, a working directory, a startup command, commands to run once in particular panes, services to restart after a server restart, and whether the session uses its own shell history. Run **Launch Workspace…** from the command palette and pick a file. The plugin opens a new session named after the workspace's `title`.
+
+It works with fish, zsh, and bash panes. Per-pane behavior (history switching, startup, pane commands) comes from small shell hooks that ship with the plugin.
 
 ## Requirements
 
-- macOS. The plugin uses `lockf`, `lsof`, and `uuidgen` from the base system.
-- [fish](https://fishshell.com) or zsh as the shell in workspace panes. Bash 5 works too, on a best-effort basis: it is tested less, and bash 3.2 (macOS's `/bin/bash`) splits multiline history entries.
-- [lazy.rex](https://github.com/kevinswiber/lazy.rex) (or a manual `require` in `init.lua`) and its shell hook loaders
-- `jq` on the shell's PATH
+- macOS. The plugin calls `lockf`, `lsof`, and `uuidgen` from the base system.
+- [Rex](https://www.superlogical.com/rex/docs).
+- [lazy.rex](https://github.com/kevinswiber/lazy.rex), or a manual `require("workspaces").setup(opts)` in your `init.lua`, plus lazy.rex's shell hook loaders.
+- `jq` on the PATH of the shells in workspace panes. The hooks use it.
+- At least one of fish, zsh, or bash. Bash 5 is best-effort (see [Shells](#shells)).
+
+## Quick start
+
+Create `~/.config/rex/workspaces/dev.json`:
+
+```json
+{
+  "title": "dev",
+  "cwd": "~/src/my-project",
+  "startup": "git status",
+  "windows": [
+    {
+      "label": "Code",
+      "layout": {
+        "split": {
+          "direction": "horizontal",
+          "ratio": 0.6,
+          "before": { "pane": { "label": "Editor" } },
+          "after": { "pane": { "label": "Server" } }
+        }
+      }
+    }
+  ]
+}
+```
+
+Open the command palette, run **Launch Workspace…**, and choose `dev`. Or run `rex do launch_workspace workspace=dev --json`. The first pane runs `git status` in `~/src/my-project`.
+
+A file with no `windows` opens one tab with one pane, so `{ "cwd": "~/src/my-project" }` is a valid workspace.
 
 ## Installation
 
@@ -23,36 +57,87 @@ return {
 }
 ```
 
-Run **Plugins: Sync**, then `rex config reload`. The plugin's shell hooks do the history switching, startup, and pane commands in each pane: `shell/fish/conf.d/rex-workspaces.fish`, `shell/zsh/rex-workspaces.zsh`, and `shell/bash/rex-workspaces.bash`. The spec's `shell` table approves them; list only the shells you use, or approve them in **Plugins: Shell Hooks**. lazy.rex loads approved hooks through its loaders, which your shell config must source:
+Run **Plugins: Sync**, then `rex config reload`.
 
-- fish: `source "$HOME/.local/share/rex/lazy/shell/init.fish"` in your fish config
-- zsh: `source "${XDG_DATA_HOME:-$HOME/.local/share}/rex/lazy/shell/init.zsh"` in `~/.zshrc`
-- bash: `source "${XDG_DATA_HOME:-$HOME/.local/share}/rex/lazy/shell/init.bash"` in `~/.bashrc`
+### Shell hooks
 
-The hooks return at once outside Rex panes, and check one directory at each prompt until a workspace session exists. Panes that were open before a hook was approved need a fresh shell. A workspace pane whose hook isn't loaded prints an error and closes after 10 seconds.
+The hooks live in `shell/fish/conf.d/rex-workspaces.fish`, `shell/zsh/rex-workspaces.zsh`, and `shell/bash/rex-workspaces.bash`. The spec's `shell` table approves them. List only the shells you use, or approve them in **Plugins: Shell Hooks**. lazy.rex pins each hook by SHA-256 and pauses it if an update changes the file.
+
+lazy.rex loads approved hooks through a loader that your shell config must source:
+
+- fish, in your fish config: `source "$HOME/.local/share/rex/lazy/shell/init.fish"`
+- zsh, in `~/.zshrc`: `source "${XDG_DATA_HOME:-$HOME/.local/share}/rex/lazy/shell/init.zsh"`
+- bash, in `~/.bashrc`: `source "${XDG_DATA_HOME:-$HOME/.local/share}/rex/lazy/shell/init.bash"`
+
+Panes that were open before you approved a hook need a fresh shell. A workspace pane whose hook isn't loaded prints an error and closes after 10 seconds.
 
 ### How panes start
 
 Workspace panes start the shell normally and pass what the pane needs in `REXWS_` environment variables: the history key, the startup command, the pane commands, and, during a reload, the marker to wait for. A small bootstrap checks that the hook loaded and lets it act on them before the first prompt:
 
 - fish: `fish --init-command`, which runs after your config.
-- zsh: a login `zsh` with `ZDOTDIR` set to `shell/bootstrap/zsh`. Its `.zshenv` restores your `ZDOTDIR` and sources your `.zshenv`, so the rest of your startup files load as usual. The pane starts from the first prompt's `precmd` hook, so the startup command runs inside a function: `typeset` and `local` in it stay local, so use `export` or `typeset -g`.
+- zsh: a login `zsh` with `ZDOTDIR` set to `shell/bootstrap/zsh`. Its `.zshenv` restores your `ZDOTDIR` and sources your `.zshenv`, so the rest of your startup files load as usual. The startup command runs inside a function, so `typeset` and `local` in it stay local. Use `export` or `typeset -g`.
 - bash: `bash --rcfile shell/bootstrap/bash/bashrc -i`. A login bash ignores `--rcfile`, so the bootstrap reads `/etc/profile` and the first of `~/.bash_profile`, `~/.bash_login`, and `~/.profile` itself, then `~/.bashrc` if those didn't load the hook.
 
 The hooks clear the variables once they've read them, so nested shells don't repeat the pane's startup.
 
 ## Options
 
+Pass these in `opts`.
+
 | Option | Default | Description |
 | --- | --- | --- |
-| `dir` | `~/.config/rex/workspaces` | Directory of workspace files. |
-| `shell` | your login shell (`$SHELL`) if it's fish, zsh, or bash; otherwise fish | Shell for workspace panes. A workspace's `"shell"` field overrides it. |
-| `fish`, `zsh`, `bash` | found in the Homebrew and system locations, then the login `PATH` | Each shell's executable. |
-| `rex_cli` | the CLI inside `/Applications/Rex.app`, then `rex` on the login `PATH` | Rex CLI that runs the cleanup watcher. |
+| `dir` | `~/.config/rex/workspaces` (honors `XDG_CONFIG_HOME`) | Directory of workspace files. Only `*.json` files directly in it are read. |
+| `shell` | Your login shell (`$SHELL`) if it is fish, zsh, or bash; otherwise fish | Shell for workspace panes. A workspace's `shell` field overrides it. |
+| `fish`, `zsh`, `bash` | Found in the Homebrew and system locations, then on the login `PATH` | Path to each shell's executable. |
+| `rex_cli` | The CLI inside `/Applications/Rex.app`, then `rex` on the login `PATH` | Rex CLI that runs the cleanup watcher. |
 
 ## Workspace files
 
-Set `"shell"` to `"fish"`, `"zsh"`, or `"bash"` to choose a workspace's shell. Without it, the workspace uses the plugin's `shell` option. The startup command, pane commands, resume commands, and seeded history are written in that shell's syntax.
+A workspace's name is its file name without `.json`. If any file in the directory fails validation, **Launch Workspace…** stops and reports the file and the problem. Unknown top-level fields are ignored.
+
+### Field reference
+
+| Field | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `title` | string | The file name | Label of the Rex session, and the name shown in the picker. |
+| `cwd` | string | `~` | Working directory for panes. Must be absolute or start with `~/`. |
+| `shell` | `"fish"`, `"zsh"`, or `"bash"` | The plugin's `shell` option | Shell for this workspace's panes. The startup command, pane commands, resume commands, and seeded history are written in this shell's syntax. |
+| `startup` | string | none | Command run in the first pane, and in any pane listed in `pane_commands`. Runs from `cwd`. |
+| `exit_with_startup` | boolean | `false` | Run `startup` in place of the pane's shell (the shell is replaced with `exec`) instead of typing it into one. Requires `startup`. |
+| `startup_in_new_panes` | boolean | `false` | Also run `startup` in interactive tabs and splits opened after launch. Requires `startup`. |
+| `active_tab` | string or positive integer | The first tab | Tab to focus on launch and reload, by unique tab `label` or 1-based number. |
+| `windows` | array | One tab with one pane | Tabs. See below. Checked when the workspace launches. |
+| `pane_commands` | object | none | Maps a unique pane `label` to an array of command strings run once in that pane after startup. The key `shell` matches a unique pane with no label. |
+| `resume_services` | array | none | Services that **Resume Workspace Services** restarts. See below. |
+| `history` | object | `{ "mode": "shared" }` | Shell history behavior. See [History](#history). |
+
+Each `windows` entry:
+
+| Field | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `label` | string | none | Tab label. |
+| `layout` | node | required | A `pane` or a `split` (below). |
+| `floating` | array | none | Floating panes. Each has `bounds` and `layout`. |
+
+A layout node is an object with exactly one of:
+
+| Key | Fields | Meaning |
+| --- | --- | --- |
+| `pane` | `label` (string, optional), `cwd` (string, optional, defaults to the workspace's `cwd`) | A terminal pane. |
+| `split` | `direction` (`"horizontal"` or `"vertical"`), `ratio` (number above 0 and below 1), `before` (node), `after` (node) | Two nodes side by side. |
+
+A `floating` entry's `bounds` is `[x, y, width, height]` as fractions of the tab, each between 0 and 1. The box must fit inside the tab. The last entry opens in front and gets focus.
+
+Each `resume_services` entry:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `pane` | string | Label of the pane that runs the service. Must be unique. |
+| `port` | integer, 1 to 65535 | TCP port the service listens on. Must be unique. |
+| `process` | string | Executable name of the expected listener. Letters, digits, `_`, `.`, and `-`. |
+| `command` | string | Command that starts the service. |
+| `environment` | object | Optional. Shell variables and values that must match in the pane before the command runs. Values starting with `~/` expand to the home directory. |
 
 ## History
 
@@ -60,10 +145,15 @@ Set `"shell"` to `"fish"`, `"zsh"`, or `"bash"` to choose a workspace's shell. W
 "history": { "mode": "isolated", "inherit": false, "seed": ["kubectl get pods", "npm run replay"] }
 ```
 
-- `mode` is `"shared"` (the default when `history` is omitted) or `"isolated"`. Shared panes use your normal shell history, and the hooks leave it alone. Isolated panes share a history of their own, which is deleted when the session closes.
-- `seed` lists commands to put in an isolated history at launch. The first entry is what Up recalls first. If `seed` is omitted, a matching `<name>.history.txt` can supply one command per nonblank line. Use the JSON array for multiline commands.
-- `inherit: true` starts an isolated history from a copy of your shared history, with the seed on top. Commands typed in the session stay in the copy. The shared history is fish's `fish_history`, zsh's `${ZDOTDIR:-~}/.zsh_history`, or bash's `~/.bash_history`.
-- `seed`, `inherit`, and a `.history.txt` file are only valid with `"isolated"`, so nothing a workspace seeds ends up in your shared history.
+| Field | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `mode` | `"shared"` or `"isolated"` | `"shared"` | `shared` uses your normal shell history and the hooks leave it alone. `isolated` gives the session's panes a history of their own, deleted when the session closes. |
+| `inherit` | boolean | `false` | Start the isolated history from a copy of your shared history, with the seed on top. Commands typed in the session stay in the copy. |
+| `seed` | array of strings | `[]` | Commands to put in the isolated history at launch. The first entry is what Up recalls first. |
+
+- `seed`, `inherit`, and a `<name>.history.txt` file are only valid with `"isolated"`, so nothing a workspace seeds ends up in your shared history.
+- If `seed` is omitted, `<name>.history.txt` next to the workspace file can supply one command per nonblank line. Use the JSON array for multiline commands.
+- The shared history is fish's `fish_history`, zsh's `${ZDOTDIR:-~}/.zsh_history`, or bash's `~/.bash_history`.
 
 How each shell switches history:
 
@@ -71,13 +161,11 @@ How each shell switches history:
 - zsh pushes the isolated file with `fc -p` and pops it with `fc -P`. While isolated it turns on `extended_history`, for command times, and `inc_append_history`, so each command reaches the file as it runs, unless `share_history` or `inc_append_history_time` is already on. It restores those options when the pane returns to shared history.
 - bash points `HISTFILE` at the isolated file and reloads with `history -c` and `history -r`, then runs `history -a` at each prompt. While isolated it sets an empty `HISTTIMEFORMAT`, if unset, so the file records times, and turns on `histappend`.
 
-**Save History to Workspace…** lists the 200 most recent commands in the session's isolated history, from whichever shell the session uses. Commands typed in the session come first, then the seed, then inherited history, each labelled. The commands you choose become the workspace's `seed`, and a workspace with no `history` becomes isolated. **Reset History from Workspace** switches each pane to a fresh copy of the workspace's history at its next prompt. **Isolate Session History** and **Use Shared History** switch any session's history at the next prompt. `rex do workspace_info --json` shows the workspace, its `history_mode`, and whether isolated history is active.
-
 ## Startup and pane commands
 
-Set `"startup_in_new_panes": true` to run the startup command in interactive tabs and splits you open after launch. The command runs from the workspace's `cwd` and uses the same `exit_with_startup` behavior as the initial pane.
+The startup command runs from the workspace's `cwd` in the first pane. Set `startup_in_new_panes` to run it in interactive tabs and splits you open later, with the same `exit_with_startup` behavior.
 
-Use `pane_commands` to run commands once in selected panes after startup. Each key matches a unique pane `label` in the workspace layout. For example, give a pane the label `Port forward` and add this field:
+Use `pane_commands` to run commands once in selected panes after startup. Each key matches a unique pane `label`. For example, give a pane the label `Port forward` and add:
 
 ```json
 "pane_commands": {
@@ -85,34 +173,69 @@ Use `pane_commands` to run commands once in selected panes after startup. Each k
 }
 ```
 
-A pane listed in `pane_commands` runs the workspace's startup from that pane's working directory. Use `shell` for a unique pane with no explicit label. An empty list opens an initialized prompt. The hook prints each command line with a `+ ` prefix before running it and stops at the first failure. In fish, the failed command's exit code is available as `$status` at the first prompt. Rex reports **Working** while the list runs, then **Done** or **Error** when it finishes. Pressing Ctrl+C clears the indicator. Configure these indicators in **Settings → Notifications → Program Activity**. Set `active_tab` to a unique tab label or a 1-based tab number to focus it on launch and reload.
+A pane listed in `pane_commands` runs the workspace's startup from that pane's working directory. An empty list opens an initialized prompt. The hook prints each command line with a `+ ` prefix before running it and stops at the first failure. In fish, the failed command's exit code is available as `$status` at the first prompt. Rex reports **Working** while the list runs, then **Done** or **Error** when it finishes. Pressing Ctrl+C clears the indicator. Configure these indicators in **Settings → Notifications → Program Activity**.
 
-The quick terminal joins the newest running workspace. When a new quick terminal's shell starts in the session Rex labels `quick-terminal`, it takes that workspace's history, if isolated, and runs its startup in the workspace directory, so it can float over other apps as a shell for that workspace. Its first line names the workspace it joined. Launch the workspace before opening the quick terminal; an already-open quick terminal shell is left alone, so type `exit` and reopen it. Each shell keeps its own isolated history files, so the quick terminal shares the workspace's history only when it runs the workspace's shell. Keep it on top with **Settings → Interface → Quick Terminal → Close when focus is lost** turned off.
+The quick terminal joins the newest running workspace. When a new quick terminal's shell starts in the session Rex labels `quick-terminal`, it takes that workspace's history, if isolated, and runs its startup in the workspace directory. Its first line names the workspace it joined. Launch the workspace before opening the quick terminal. An already-open quick terminal shell is left alone, so type `exit` and reopen it. Each shell keeps its own isolated history files, so the quick terminal shares the workspace's history only when it runs the workspace's shell. To keep it on top, turn off **Settings → Interface → Quick Terminal → Close when focus is lost**.
 
 ## Layouts
 
-**Save Layout to Workspace…** captures local terminal tabs, pane labels, tiled splits, floating panes, and working directories. Both save actions offer the session's workspace first and let you choose another or create a new one. **Reload Workspace…** asks before replacing the tabs and rerunning startup in the same Rex session, using the workspace file on disk.
+**Save Layout to Workspace…** captures local terminal tabs, pane labels, tiled splits, floating panes, and working directories into the workspace's `windows`. Both save actions offer the session's workspace first and let you choose another or create a new one. **Reload Workspace…** asks before replacing the tabs and rerunning startup in the same Rex session, using the workspace file on disk.
 
-Layouts are saved as `windows`. A window's `layout` has either a `pane` with a `cwd` and optional `label`, or a `split` with `direction`, `ratio`, `before`, and `after`. A window can also have a `floating` array. Each entry has a `layout` and `bounds`, which is `[x, y, width, height]` as fractions of the tab. The last entry opens in front and gets focus. Saved panes reopen in the workspace's shell. An existing workspace's explicit `startup` command runs in the first pane's saved working directory.
+Saved panes reopen in the workspace's shell. An existing workspace's explicit `startup` command runs in the first pane's saved working directory.
 
 ## Services
 
-Run **Resume Workspace Services** from the command palette or `rex do resume_workspace_services --json` from the workspace's main tab after a server restart. It checks each configured port, skips services already listening in their designated pane, and reports listeners elsewhere as conflicts. When a service's pane is idle at a prompt, meaning its foreground process is the workspace's shell, Rex types the command into it: a check of the pane's `environment`, a `cd` to the workspace directory, then the command. Check the pane output for the result.
+Run **Resume Workspace Services** from the command palette, or `rex do resume_workspace_services --json`, from the workspace's session after a server restart. For each entry in `resume_services` it checks the port, skips services already listening in their designated pane, and reports listeners elsewhere as conflicts. When a service's pane is idle at a prompt, meaning its foreground process is the workspace's shell, Rex types the command into it: a check of the pane's `environment`, a `cd` to the workspace directory, then the command. Check the pane output for the result.
 
-Rex can't see a command you've typed at the prompt but not run, so clear the prompt before resuming; otherwise the resume text is appended to it. The text starts with a space, which keeps it out of fish history, and out of zsh history with `setopt hist_ignore_space` and bash history with `HISTCONTROL=ignorespace`.
+Rex can't see a command you've typed at the prompt but not run, so clear the prompt before resuming. Otherwise the resume text is appended to it. The text starts with a space, which keeps it out of fish history, out of zsh history with `setopt hist_ignore_space`, and out of bash history with `HISTCONTROL=ignorespace`.
 
-Set `resume_services` to an array of objects with `pane` (a unique pane label), `port` (the TCP listener to check), `process` (the expected listener’s executable name), and `command`. An optional `environment` object lists shell variables and values that must match before the pane runs the command from the workspace directory. Values starting with `~/` expand to the home directory.
+## Actions
 
+Every action is in the command palette under the **Workspace** category and runs with `rex do <name> --json`.
 
-## State
+| Palette title | `rex do` name | What it does |
+| --- | --- | --- |
+| Launch Workspace… | `launch_workspace` | Opens a workspace as a new session. Takes `workspace=<name>` to skip the picker. |
+| Save Layout to Workspace… | `save_workspace_layout` | Writes the session's tabs and panes into a workspace file. |
+| Save History to Workspace… | `save_workspace_history` | Lists the 200 most recent commands in the session's isolated history. The ones you choose become the workspace's `seed`, and a workspace with no `history` becomes isolated. |
+| Show Workspace | `workspace_info` | Shows the session's workspace, its `history_mode`, and whether isolated history is active. |
+| Isolate Session History | `workspace_isolate_history` | Switches any session's panes to isolated history at their next prompt. |
+| Use Shared History | `workspace_share_history` | Switches the panes back to their previous history at their next prompt. |
+| Reset History from Workspace | `reset_workspace_history` | Switches each pane to a fresh copy of the workspace's seeded history at its next prompt. |
+| Reload Workspace… | `reload_workspace` | Replaces the session's tabs with the workspace layout and reruns startup, after a confirmation. |
+| Resume Workspace Services | `resume_workspace_services` | Restarts missing services in their panes. |
+| Start Workspace History Cleanup Watcher | `workspace_ensure_history_watcher` | Starts the background watcher that deletes a closed session's files, if the session has any. |
+| Preview Workspace History Cleanup | `workspace_clean_history` | Lists files left behind by closed sessions. Add `apply=true` to delete them. |
 
-Session records live in `${XDG_STATE_HOME:-~/.local/state}/rex/workspaces/` (mode 700). Isolated histories live in fish's data directory for fish, and in that state directory's `history/` for zsh and bash. All are named after the Rex session (`ws_<session>`). A background watcher removes them when the session closes. **Preview Workspace History Cleanup** (`rex do workspace_clean_history --json`, add `apply=true` to delete) lists any left behind.
+**Save History to Workspace…** works with any of the three shells. Its list shows commands typed in the session first, then the seed, then inherited history, each labelled.
+
+## Shells
+
+- fish and zsh are the primary targets.
+- bash 5 works on a best-effort basis. It is tested less, and bash 3.2 (macOS's `/bin/bash`) splits multiline history entries. Set the plugin's `bash` option to a newer bash if you use bash workspaces.
+
+Set `shell` in a workspace file, or the plugin's `shell` option, to choose which one panes run. If the shell's executable can't be found, launching fails with a message naming the option to set.
+
+## State and cleanup
+
+Session records and history markers live in `${XDG_STATE_HOME:-~/.local/state}/rex/workspaces/`. Isolated histories live in fish's data directory (`${XDG_DATA_HOME:-~/.local/share}/fish`) for fish, and in the state directory's `history/` subdirectory for zsh and bash. All are named after the Rex session (`ws_<session>`). A background watcher removes them when the session closes. **Preview Workspace History Cleanup** lists any left behind.
 
 ## Tests
+
+The spec runs standalone, with a small stand-in for the parts of Rex's API it uses:
+
+```sh
+luajit tests/workspaces_spec.lua
+lua5.4 tests/workspaces_spec.lua
+```
+
+It also runs inside Rex, against the real API:
 
 ```sh
 rex do tests/workspaces_spec.lua
 ```
+
+CI runs the standalone spec under LuaJIT and Lua 5.4, and checks every hook and bootstrap file with `fish -n`, `zsh -n`, and `bash -n`.
 
 ## License
 
