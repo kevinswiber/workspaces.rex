@@ -67,7 +67,7 @@ local function pane_cwd(id)
     end
   end
   if not cwd then
-    -- terminal-browser hides its shell's directory but reports where it started.
+    -- Some programs hide their shell's directory but report where they started.
     local result = rex.block.call(terminal, "program_resume_records", { block_id = id })
     for _, record in ipairs(result and result.records or {}) do
       if record.chosen then cwd = record.cwd end

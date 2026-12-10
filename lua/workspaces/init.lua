@@ -61,11 +61,11 @@ local function workspace_windows(workspace, key, wait_for_marker)
     end
     local startup = (first or commands) and workspace and workspace.startup
     local has_startup = startup and startup:match("%S")
-    local init = init_prefix .. "functions -q __rex_fish_history_apply; or begin; "
+    local init = init_prefix .. "functions -q __rex_ws_history_apply; or begin; "
         .. 'echo "Approve the workspaces.rex fish hook in Plugins: Shell Hooks, then open a new pane." >&2; '
         .. "sleep 10; exit 1; end"
     if key then
-      init = init .. "; __rex_fish_history_apply " .. key .. '; test "$fish_history" = ' .. key .. "; or exit 1"
+      init = init .. "; __rex_ws_history_apply " .. key .. '; test "$fish_history" = ' .. key .. "; or exit 1"
     end
     local arm = pane_command_init(key, commands)
     if has_startup then
@@ -114,6 +114,7 @@ local function workspace_windows(workspace, key, wait_for_marker)
 end
 
 local function check_workspace_shell()
+  assert(store.fish, "Could not find fish. Set the plugin's fish option to its path.")
   store.exec({ "/bin/test", "-x", store.fish })
 end
 
@@ -337,7 +338,7 @@ function M.setup(opts)
   }
 
   rex.action {
-    name = "isolate_history",
+    name = "workspace_isolate_history",
     title = "Isolate Session History",
     description = "Use isolated fish history in this session.",
     category = "Workspace",
@@ -351,7 +352,7 @@ function M.setup(opts)
   }
 
   rex.action {
-    name = "share_history",
+    name = "workspace_share_history",
     title = "Use Shared History",
     description = "Restore the panes' previous fish history in this session.",
     category = "Workspace",
@@ -479,8 +480,8 @@ function M.setup(opts)
   }
 
   rex.action {
-    name = "ensure_history_watcher",
-    title = "Start History Cleanup Watcher",
+    name = "workspace_ensure_history_watcher",
+    title = "Start Workspace History Cleanup Watcher",
     category = "Workspace",
     run = function(ctx)
       if ctx.session_id and (store.active(ctx.session_id) or store.record(ctx.session_id)) then store.watch() end
@@ -488,8 +489,8 @@ function M.setup(opts)
   }
 
   rex.action {
-    name = "clean_rex_history",
-    title = "Preview Rex History Cleanup",
+    name = "workspace_clean_history",
+    title = "Preview Workspace History Cleanup",
     category = "Workspace",
     args = { apply = "boolean?" },
     run = function(_, args)

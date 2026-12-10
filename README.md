@@ -4,7 +4,8 @@ A [Rex](https://www.superlogical.com/rex/docs) plugin that launches sessions fro
 
 ## Requirements
 
-- Rex on macOS, with fish as the shell in workspace panes
+- macOS. The plugin uses `lockf`, `lsof`, and `uuidgen` from the base system.
+- [fish](https://fishshell.com) as the shell in workspace panes
 - [lazy.rex](https://github.com/kevinswiber/lazy.rex) (or a manual `require` in `init.lua`)
 - `jq` on the fish PATH
 
@@ -29,8 +30,8 @@ Run **Plugins: Sync**, then `rex config reload`. The plugin's fish hook in `shel
 | Option | Default | Description |
 | --- | --- | --- |
 | `dir` | `~/.config/rex/workspaces` | Directory of workspace files. |
-| `fish` | `/opt/homebrew/bin/fish` | Fish executable for workspace panes. |
-| `rex_cli` | the CLI inside `/Applications/Rex.app` | Rex CLI that runs the cleanup watcher. |
+| `fish` | found in the Homebrew and system locations, then the login `PATH` | Fish executable for workspace panes. |
+| `rex_cli` | the CLI inside `/Applications/Rex.app`, then `rex` on the login `PATH` | Rex CLI that runs the cleanup watcher. |
 | `resume_launcher` | none | Program that runs named resume jobs as `<launcher> run <job>`. |
 | `jobs` | `{}` | Named resume jobs, keyed by name, each with an optional `ready_port` and `workspace`. |
 
@@ -63,7 +64,7 @@ Use `pane_commands` to run commands once in selected panes after startup. Each k
 
 A pane listed in `pane_commands` runs the workspace's startup from that pane's working directory. Use `shell` for a unique pane with no explicit label. An empty list opens an initialized fish prompt. Fish prefixes each printed command line with `+ ` before running it and stops at the first failure. The failed command's exit code is available as `$status` at the first prompt. Rex reports **Working** while the list runs, then **Done** or **Error** when it finishes. Pressing Ctrl+C clears the indicator. Configure these indicators in **Settings → Notifications → Program Activity**. Set `active_tab` to a unique tab label or a 1-based tab number to focus it on launch and reload.
 
-The quick terminal joins the newest running workspace. When a new quick terminal's fish starts in the session Rex labels `quick-terminal`, it takes that workspace's history, if isolated, and runs its startup in the workspace directory, so it can float over the browser as the demo shell. Its first line names the workspace it joined. Launch the workspace before opening the quick terminal; an already-open quick terminal shell is left alone, so type `exit` and reopen it. Keep it on top with **Settings → Interface → Quick Terminal → Close when focus is lost** turned off.
+The quick terminal joins the newest running workspace. When a new quick terminal's fish starts in the session Rex labels `quick-terminal`, it takes that workspace's history, if isolated, and runs its startup in the workspace directory, so it can float over other apps as a shell for that workspace. Its first line names the workspace it joined. Launch the workspace before opening the quick terminal; an already-open quick terminal shell is left alone, so type `exit` and reopen it. Keep it on top with **Settings → Interface → Quick Terminal → Close when focus is lost** turned off.
 
 ## Layouts
 
@@ -80,7 +81,7 @@ Set `resume_services` to an array of objects with `pane` (a unique pane label), 
 
 ## State
 
-Records and isolated histories live in `${XDG_STATE_HOME:-~/.local/state}/fish/rex-history/` and fish's data directory, named after the Rex session (`ws_<session>`). A background watcher removes them when the session closes. **Preview Rex History Cleanup** (`rex do clean_rex_history --json`, add `apply=true` to delete) lists any left behind.
+Session records live in `${XDG_STATE_HOME:-~/.local/state}/rex/workspaces/` (mode 700), and isolated histories in fish's data directory, both named after the Rex session (`ws_<session>`). A background watcher removes them when the session closes. **Preview Workspace History Cleanup** (`rex do workspace_clean_history --json`, add `apply=true` to delete) lists any left behind.
 
 ## Tests
 

@@ -1,6 +1,6 @@
 status is-interactive; or return
 
-function __rex_fish_history_cli
+function __rex_ws_cli
     set -l rex_cli (command -s rex)
     if test -z "$rex_cli"
         set rex_cli '/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex'
@@ -10,29 +10,29 @@ function __rex_fish_history_cli
     command "$rex_cli" --autostart=false $argv
 end
 
-function __rex_fish_history_key
+function __rex_ws_session_key
     # Fish history names must be valid variable names.
-    command jq -er '.session_id | select(test("^session:[A-Za-z0-9-]+$")) | sub("^session:"; "rex_") | gsub("-"; "_")'
+    command jq -er '.session_id | select(test("^session:[A-Za-z0-9-]+$")) | sub("^session:"; "ws_") | gsub("-"; "_")'
 end
 
-function __rex_fish_history_state_dir
+function __rex_ws_state_dir
     if set -q XDG_STATE_HOME[1]; and test -n "$XDG_STATE_HOME"
-        printf '%s\n' "$XDG_STATE_HOME/fish/rex-history"
+        printf '%s\n' "$XDG_STATE_HOME/rex/workspaces"
     else
-        printf '%s\n' "$HOME/.local/state/fish/rex-history"
+        printf '%s\n' "$HOME/.local/state/rex/workspaces"
     end
 end
 
-function __rex_fish_history_apply
+function __rex_ws_history_apply
     set -q fish_private_mode; and return
     set -l history_key "$argv[1]"
 
     if set -q argv[1]
-        if not set -q __rex_fish_history_active
+        if not set -q __rex_ws_history_active
             if set -qg fish_history
-                set -g __rex_fish_history_previous $fish_history
+                set -g __rex_ws_history_previous $fish_history
             end
-            set -g __rex_fish_history_active 1
+            set -g __rex_ws_history_active 1
         end
         if test "$fish_history" != "$history_key"
             set -g fish_history "$history_key"
@@ -41,24 +41,24 @@ function __rex_fish_history_apply
                 builtin history merge
             end
         end
-    else if set -q __rex_fish_history_active
-        if set -q __rex_fish_history_previous
-            set -g fish_history $__rex_fish_history_previous
+    else if set -q __rex_ws_history_active
+        if set -q __rex_ws_history_previous
+            set -g fish_history $__rex_ws_history_previous
         else
             set -eg fish_history
         end
-        set -e __rex_fish_history_previous __rex_fish_history_active
+        set -e __rex_ws_history_previous __rex_ws_history_active
     end
 end
 
 function __rex_quick_terminal_workspace --argument-names state_dir
-    # Prints the rex_ session key and workspace name of the newest live workspace session.
-    set -l live (__rex_fish_history_cli --timeout 1s ls --json 2>/dev/null | command jq -r '.sessions[].session_id | select(test("^session:[A-Za-z0-9-]+$")) | sub("^session:"; "ws_") | gsub("-"; "_")' 2>/dev/null)
+    # Prints the session key and workspace name of the newest live workspace session.
+    set -l live (__rex_ws_cli --timeout 1s ls --json 2>/dev/null | command jq -r '.sessions[].session_id | select(test("^session:[A-Za-z0-9-]+$")) | sub("^session:"; "ws_") | gsub("-"; "_")' 2>/dev/null)
     set -q live[1]; or return 1
     for record in (command ls -t -- "$state_dir"/ws_*.json 2>/dev/null)
         set -l key (path change-extension '' -- (path basename -- "$record"))
         contains -- "$key" $live; or continue
-        string replace -r '^ws_' 'rex_' -- "$key"
+        printf '%s\n' "$key"
         command jq -r '.name // empty' "$record" 2>/dev/null
         return 0
     end
@@ -86,20 +86,20 @@ function __rex_ws_new_pane_startup --argument-names record
     end
 end
 
-function __rex_fish_history_sync
+function __rex_ws_sync
     set -q REX_BLOCK[1]; or return
     set -q fish_private_mode; and return
 
-    set -l state_dir (__rex_fish_history_state_dir)
-    set -l enabled "$state_dir"/rex_* "$state_dir"/ws_*
+    set -l state_dir (__rex_ws_state_dir)
+    set -l enabled "$state_dir"/ws_*
     if not set -q enabled[1]
         set -eg __rex_ws_record
-        __rex_fish_history_apply
+        __rex_ws_history_apply
         return
     end
 
-    set -l session (__rex_fish_history_cli --timeout 1s session inspect "$REX_BLOCK" --json 2>/dev/null | string collect)
-    set -l history_key (printf '%s' "$session" | __rex_fish_history_key 2>/dev/null)
+    set -l session (__rex_ws_cli --timeout 1s session inspect "$REX_BLOCK" --json 2>/dev/null | string collect)
+    set -l history_key (printf '%s' "$session" | __rex_ws_session_key 2>/dev/null)
     if test -z "$history_key"
         # Keep the current history if Rex is temporarily unavailable.
         return
@@ -119,7 +119,7 @@ function __rex_fish_history_sync
         end
     end
 
-    set -l ws_key (string replace -r '^rex_' 'ws_' -- "$history_key")
+    set -l ws_key "$history_key"
     set -l marker "$state_dir/$ws_key"
     set -l record "$marker.json"
 
@@ -127,16 +127,14 @@ function __rex_fish_history_sync
     if test -f "$marker"
         read -l name <"$marker"
         if string match -qr "^"$ws_key"_[0-9a-f]{32}\$" -- "$name"
-            __rex_fish_history_apply "$name"
+            __rex_ws_history_apply "$name"
         else
             # An invalid marker should never expose the user's ordinary history.
-            __rex_fish_history_apply ''
+            __rex_ws_history_apply ''
             return
         end
-    else if test -f "$state_dir/$history_key"
-        __rex_fish_history_apply "$history_key"
     else
-        __rex_fish_history_apply
+        __rex_ws_history_apply
     end
 
     if not test -f "$record"
@@ -146,7 +144,7 @@ function __rex_fish_history_sync
     set -g __rex_ws_record "$record"
     if contains -- --new-pane $argv
         if test "$REX_FISH_RESTORED_BLOCK" = "$REX_BLOCK"
-            __rex_fish_history_cli --timeout 2s do ensure_history_watcher -s "$REX_BLOCK" >/dev/null 2>&1 &
+            __rex_ws_cli --timeout 2s do workspace_ensure_history_watcher -s "$REX_BLOCK" >/dev/null 2>&1 &
             disown 2>/dev/null
         end
         __rex_ws_new_pane_startup "$record"
@@ -195,7 +193,7 @@ if set -q REX_BLOCK[1]; and string match -qr '^block:[0-9a-f-]{36}$' -- "$REX_BL
     function __rex_ws_register_service_receiver
         set -q __rex_ws_service_request; and return
         set -q __rex_ws_record; or return
-        set -l requests (__rex_fish_history_state_dir)/service-requests
+        set -l requests (__rex_ws_state_dir)/service-requests
         set -l path "$requests/$REX_BLOCK.$fish_pid"
         set -l started_at (/bin/ps -o lstart= -p "$fish_pid" | string trim)
         test -n "$started_at"; or return
@@ -230,7 +228,7 @@ if set -q REX_BLOCK[1]; and string match -qr '^block:[0-9a-f-]{36}$' -- "$REX_BL
         set -l args (printf '%s' "$request" | command jq -j '.expires, "\u0000", (.history // ""), "\u0000", .cwd, "\u0000", ([.command] | tojson), "\u0000"' | string split0)
         set -q args[4]; or return 1
         test "$args[1]" -ge (command date +%s); or return 1
-        __rex_fish_history_sync
+        __rex_ws_sync
         if test -n "$args[2]"; and test "$fish_history" != "$args[2]"
             __rex_ws_service_error 'Resume skipped: workspace history is inactive'
             return 1
@@ -274,7 +272,7 @@ if set -q REX_BLOCK[1]; and string match -qr '^block:[0-9a-f-]{36}$' -- "$REX_BL
     end
 end
 
-function __rex_fish_history_on_prompt --on-event fish_prompt
+function __rex_ws_on_prompt --on-event fish_prompt
     set -q REX_BLOCK[1]; or return
     if test "$__rex_ws_handoff_block" = "$REX_BLOCK"
         set -l restored_cwd "$__rex_ws_handoff_cwd"
@@ -284,9 +282,9 @@ function __rex_fish_history_on_prompt --on-event fish_prompt
     if test "$__rex_ws_seen_block" != "$REX_BLOCK"
         # A nested shell inherits this block ID. A new Rex pane has a new ID.
         set -gx __rex_ws_seen_block "$REX_BLOCK"
-        __rex_fish_history_sync --new-pane
+        __rex_ws_sync --new-pane
     else
-        __rex_fish_history_sync
+        __rex_ws_sync
     end
     functions -q __rex_ws_register_service_receiver; and __rex_ws_register_service_receiver
 end
@@ -301,5 +299,5 @@ if set -q __rex_ws_poststart_commands; and test "$__rex_ws_poststart_block" = "$
     if status is-login
         set fish_options --login
     end
-    exec "$fish_path" $fish_options --init-command '__rex_fish_history_sync; __rex_ws_run_pane_commands'
+    exec "$fish_path" $fish_options --init-command '__rex_ws_sync; __rex_ws_run_pane_commands'
 end
