@@ -289,7 +289,7 @@ function M.setup(opts)
   rex.action {
     name = "workspace_join",
     title = "Join Workspace…",
-    description = "Use a running workspace's history and startup in this pane, from its next prompt.",
+    description = "Use a running workspace's history and startup in this pane.",
     category = "Workspace",
     args = { workspace = "string?" },
     run = function(ctx, args)
@@ -320,9 +320,11 @@ function M.setup(opts)
       join.check(target, ctx.session_id)
       store.watch()
       join.write(store, block_id, target.key)
+      local entered = join.press_enter(block_id)
       return {
-        workspace = target.name, session_id = target.session_id, block_id = block_id,
-        message = "The pane joins " .. target.name .. " at its next prompt. Press Enter in it.",
+        workspace = target.name, session_id = target.session_id, block_id = block_id, entered = entered,
+        message = entered and ("The pane joined " .. target.name .. ".")
+          or ("The pane is busy. It joins " .. target.name .. " at its next prompt. Press Enter in it."),
       }
     end,
   }
@@ -330,15 +332,20 @@ function M.setup(opts)
   rex.action {
     name = "workspace_leave",
     title = "Leave Workspace",
-    description = "Stop using a joined workspace in this pane, from its next prompt.",
+    description = "Stop using a joined workspace in this pane.",
     category = "Workspace",
     run = function(ctx)
       local block_id = ctx.block_id
       local key = join.read(store, block_id)
       join.remove(store, block_id)
+      if not key then
+        return { block_id = block_id, left = false, entered = false, message = "This pane hasn't joined a workspace." }
+      end
+      local entered = join.press_enter(block_id)
       return {
-        block_id = block_id, left = key ~= nil,
-        message = key and "The pane leaves the workspace at its next prompt." or "This pane hasn't joined a workspace.",
+        block_id = block_id, left = true, entered = entered,
+        message = entered and "The pane left the workspace."
+          or "The pane is busy. It leaves the workspace at its next prompt. Press Enter in it.",
       }
     end,
   }

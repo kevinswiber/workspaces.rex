@@ -113,9 +113,7 @@ local function request(block, service, workspace, command)
   if listener then return listener end
 
   local process = rex.block.call(terminal, "process", { block_id = block })
-  local foreground = process and process.foreground
-  local name = foreground and foreground.name and foreground.name:gsub("^%-", ""):match("([^/]+)$")
-  if name ~= workspace.shell then return "Pane is busy or is not running " .. workspace.shell end
+  if shells.foreground_shell(process) ~= workspace.shell then return "Pane is busy or is not running " .. workspace.shell end
   local text = shells.resume_text(workspace.shell, workspace.cwd, service.environment, command)
   -- A typed space before the paste keeps the command out of fish history, and
   -- out of zsh and bash history with hist_ignore_space or HISTCONTROL=ignorespace.

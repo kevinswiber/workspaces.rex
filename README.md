@@ -177,11 +177,11 @@ A pane listed in `pane_commands` runs the workspace's startup from that pane's w
 
 ## Joining a workspace
 
-**Join Workspace…** lets a pane outside a workspace session work in a running workspace. Run it from the pane, pick a workspace session (the newest are listed first), then press Enter in the pane. At its next prompt the pane prints `Joined the workspace <name>.`, takes the workspace's history if it is isolated, and runs its startup in the workspace directory when the workspace sets `startup_in_new_panes`. With `exit_with_startup`, the startup replaces the pane's shell, as it does in a new pane. `rex do workspace_join workspace=<name> -s <session> -b <block>` joins the newest running session of that workspace without the picker.
+**Join Workspace…** lets a pane outside a workspace session work in a running workspace. Run it from the pane and pick a workspace session (the newest are listed first). If the pane's shell is idle at a prompt, Rex presses Enter in it so the join takes effect at once. If a program is running, nothing is sent and the join takes effect at the next prompt, so press Enter when it finishes. Rex can't see text you've typed at the prompt but not run, so that Enter runs it. Clear the prompt first. On joining, the pane prints `Joined the workspace <name>.`, takes the workspace's history if it is isolated, and runs its startup in the workspace directory when the workspace sets `startup_in_new_panes`. With `exit_with_startup`, the startup replaces the pane's shell, as it does in a new pane. `rex do workspace_join workspace=<name> -s <session> -b <block>` joins the newest running session of that workspace without the picker.
 
-**Leave Workspace** undoes it: at the pane's next prompt it prints `Left the workspace.` and returns to its own history. A pane also leaves when the workspace session closes. It can't join the workspace session it's already in.
+**Leave Workspace** undoes it, pressing Enter the same way: the pane prints `Left the workspace.` and returns to its own history. A pane also leaves when the workspace session closes. It can't join the workspace session it's already in.
 
-This is how to use a workspace from the quick terminal: open it, run **Join Workspace…**, and press Enter. Each shell keeps its own isolated history files, so a joined pane shares the workspace's history only when it runs the workspace's shell. To keep the quick terminal on top, turn off **Settings → Interface → Quick Terminal → Close when focus is lost**.
+This is how to use a workspace from the quick terminal: open it and run **Join Workspace…**. Each shell keeps its own isolated history files, so a joined pane shares the workspace's history only when it runs the workspace's shell. To keep the quick terminal on top, turn off **Settings → Interface → Quick Terminal → Close when focus is lost**.
 
 ## Layouts
 
@@ -204,8 +204,8 @@ Every action is in the command palette under the **Workspace** category and runs
 | Launch Workspace… | `launch_workspace` | Opens a workspace as a new session. Takes `workspace=<name>` to skip the picker. |
 | Save Layout to Workspace… | `save_workspace_layout` | Writes the session's tabs and panes into a workspace file. |
 | Save History to Workspace… | `save_workspace_history` | Lists the 200 most recent commands in the session's isolated history. The ones you choose become the workspace's `seed`, and a workspace with no `history` becomes isolated. |
-| Join Workspace… | `workspace_join` | Uses a running workspace's history and startup in this pane, from its next prompt. Works from any pane, including the quick terminal. Takes `workspace=<name>` to skip the picker. See [Joining a workspace](#joining-a-workspace). |
-| Leave Workspace | `workspace_leave` | Returns a joined pane to its own history at its next prompt. |
+| Join Workspace… | `workspace_join` | Uses a running workspace's history and startup in this pane, pressing Enter if the shell is idle. Works from any pane, including the quick terminal. Takes `workspace=<name>` to skip the picker. See [Joining a workspace](#joining-a-workspace). |
+| Leave Workspace | `workspace_leave` | Returns a joined pane to its own history, pressing Enter if the shell is idle. |
 | Show Workspace | `workspace_info` | Shows the session's workspace, its `history_mode`, and whether isolated history is active. |
 | Isolate Session History | `workspace_isolate_history` | Switches any session's panes to isolated history at their next prompt. |
 | Use Shared History | `workspace_share_history` | Switches the panes back to their previous history at their next prompt. |
@@ -234,6 +234,7 @@ Session records and history markers live in `${XDG_STATE_HOME:-~/.local/state}/r
 - **Hooks act only in Rex panes.** Each hook returns at once unless the shell is interactive and inside a Rex pane (`REX_BLOCK` is set). Even then it changes behavior only in a session launched from a workspace, or in a pane you joined to one with **Join Workspace…**. Shells outside Rex, and other Rex sessions, are left alone.
 - **State is private.** Records, history markers, join files, and the `history/` and `joins/` subdirectories live under `${XDG_STATE_HOME:-~/.local/state}/rex/workspaces` with mode 700. The plugin and the zsh and bash hooks set that mode each time they use the directory. Isolated history files for zsh and bash, and join files, are mode 600. Isolated fish history is kept by fish in its own data directory, under fish's permissions.
 - **Service resume types text into a pane.** It only types when the pane's foreground process is the workspace's shell. It can't see text already typed at the prompt, so clear the prompt first.
+- **Join and Leave press Enter in the pane.** Rex only sends it when the pane's foreground process is fish, zsh, or bash. It can't see a half-typed command at the prompt, and the Enter would run it, so clear the prompt first.
 
 ## Tests
 

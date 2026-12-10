@@ -80,4 +80,14 @@ function M.resume_text(shell, cwd, environment, command)
   return "if " .. table.concat(checks, " && ") .. "; then\n" .. run .. "\nelse\n" .. skipped .. "\nfi"
 end
 
+-- The shell a pane is idle in: the name of the pane's foreground process
+-- when it is fish, zsh, or bash, or nil. Takes the result of the terminal's
+-- "process" block call. A login shell's leading "-" is dropped.
+function M.foreground_shell(process)
+  local foreground = type(process) == "table" and process.foreground
+  local name = type(foreground) == "table" and type(foreground.name) == "string"
+    and foreground.name:gsub("^%-", ""):match("([^/]+)$")
+  if name == "fish" or name == "zsh" or name == "bash" then return name end
+end
+
 return M

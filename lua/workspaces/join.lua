@@ -2,6 +2,8 @@
 -- history and record. The action writes a join file for the pane, named after
 -- its block ID, that holds the target's session key (ws_<session>). The shell
 -- hooks read it at each prompt.
+local shells = require("workspaces.shells")
+local terminal = "com.superlogical.terminal"
 local M = {}
 
 -- The join file's name for a block. The hooks sanitize REX_BLOCK the same way:
@@ -100,6 +102,16 @@ end
 
 function M.remove(store, block_id)
   store.exec({ "/bin/rm", "-f", M.path(store, block_id) })
+end
+
+-- Presses Enter in the pane when its shell is idle at a prompt, so a join or
+-- leave takes effect at once. Rex can't see text typed at the prompt but not
+-- run, so that text runs too. Returns true if Enter was sent.
+function M.press_enter(block_id)
+  local process = rex.block.call(terminal, "process", { block_id = block_id })
+  if not shells.foreground_shell(process) then return false end
+  local sent = rex.block.call(terminal, "input", { block_id = block_id, parts = { { key = "enter" } } })
+  return sent and true or false
 end
 
 -- The join file names of every block in the live sessions, or nil if a

@@ -147,6 +147,15 @@ check("bash history round trip", function()
   assert(entries[3].command == "multi\nline" and entries[4].command == "newest" and entries[4].time == 100)
 end)
 
+check("foreground shell is idle only at a fish, zsh, or bash prompt", function()
+  local function fg(name) return { foreground = { name = name, pid = 1 } } end
+  assert(shells.foreground_shell(fg("fish")) == "fish" and shells.foreground_shell(fg("-zsh")) == "zsh")
+  assert(shells.foreground_shell(fg("/opt/homebrew/bin/bash")) == "bash")
+  assert(shells.foreground_shell(fg("sleep")) == nil and shells.foreground_shell(fg("fishy")) == nil)
+  assert(shells.foreground_shell(nil) == nil and shells.foreground_shell({}) == nil)
+  assert(shells.foreground_shell({ foreground = {} }) == nil)
+end)
+
 check("util splits on NUL bytes", function()
   local parts = util.split_nul("a\0bc\0\0d")
   assert(#parts == 3 and parts[1] == "a" and parts[2] == "bc" and parts[3] == "d")
