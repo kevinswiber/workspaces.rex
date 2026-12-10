@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install LuaJIT, Lua 5.4, fish, and zsh
+        run: sudo apt-get update && sudo apt-get install -y luajit lua5.4 fish zsh
+
+      - name: Run the spec under LuaJIT and Lua 5.4
+        run: |
+          luajit tests/workspaces_spec.lua
+          lua5.4 tests/workspaces_spec.lua
+
+      - name: Syntax-check shell hooks and bootstrap files
+        run: |
+          fish -n shell/fish/conf.d/rex-workspaces.fish
+          zsh -n shell/zsh/rex-workspaces.zsh
+          zsh -n shell/bootstrap/zsh/.zshenv
+          bash -n shell/bash/rex-workspaces.bash
+          bash -n shell/bootstrap/bash/bashrc

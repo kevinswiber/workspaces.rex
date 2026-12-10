@@ -55,6 +55,33 @@ function M.build(workspace, make_pane)
   return windows
 end
 
+-- Matches a workspace's pane_commands to the panes the layout builds. take
+-- returns the commands for a pane label and rejects a label used twice; finish
+-- rejects pane_commands keys that matched no pane. A pane with no label is
+-- named "shell".
+function M.pane_commands(pane_commands)
+  local matcher, matched = {}, {}
+  pane_commands = pane_commands or {}
+  function matcher.take(label)
+    label = label or "shell"
+    local commands = pane_commands[label]
+    if commands then
+      assert(not matched[label], "Pane commands require a unique pane label: " .. label)
+      matched[label] = true
+    end
+    return commands
+  end
+  function matcher.finish()
+    local unmatched = {}
+    for label in pairs(pane_commands) do
+      if not matched[label] then unmatched[#unmatched + 1] = label end
+    end
+    table.sort(unmatched)
+    assert(#unmatched == 0, "No pane in the workspace is labelled " .. (unmatched[1] or ""))
+  end
+  return matcher
+end
+
 local function pane_cwd(id)
   local process = rex.block.call(terminal, "process", { block_id = id })
   local cwd = process and process.foreground and process.foreground.cwd

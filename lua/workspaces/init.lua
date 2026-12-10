@@ -12,8 +12,7 @@ local shells = require("workspaces.shells")
 -- startup command, and the pane's commands.
 local function workspace_windows(workspace, key, wait_for_marker)
   local first = true
-  local pane_commands = workspace and workspace.pane_commands or {}
-  local matched = {}
+  local matcher = layout.pane_commands(workspace and workspace.pane_commands)
   local windows = layout.build(workspace, function(pane)
     assert(pane.cwd == nil or type(pane.cwd) == "string", "Workspace pane cwd must be a path")
     assert(pane.label == nil or type(pane.label) == "string", "Workspace pane label must be a string")
@@ -23,12 +22,7 @@ local function workspace_windows(workspace, key, wait_for_marker)
       error("Workspace pane directory is missing or not absolute: " .. cwd, 0)
     end
 
-    local pane_label = pane.label or "shell"
-    local commands = pane_commands[pane_label]
-    if commands then
-      assert(not matched[pane_label], "Pane commands require a unique pane label: " .. pane_label)
-      matched[pane_label] = true
-    end
+    local commands = matcher.take(pane.label)
     local startup = (first or commands) and workspace and workspace.startup
     local env = { REXWS_HISTORY = key, REXWS_WAIT = key and wait_for_marker or nil }
     if startup and startup:match("%S") then
@@ -48,9 +42,7 @@ local function workspace_windows(workspace, key, wait_for_marker)
       options = { shell = "none", cwd = cwd, command = command, env = env, login = login },
     }
   end)
-  for label in pairs(pane_commands) do
-    assert(matched[label], "No pane in the workspace is labelled " .. label)
-  end
+  matcher.finish()
   local active_index
   local active_tab = workspace and workspace.active_tab
   if type(active_tab) == "number" then

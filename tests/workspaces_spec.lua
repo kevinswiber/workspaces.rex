@@ -1,7 +1,12 @@
--- Workspace file validation tests. They need Rex's Lua API (rex.exec,
--- rex.json), so run them with: rex do tests/workspaces_spec.lua
+-- Workspace plugin tests. Run them under Rex with `rex do tests/workspaces_spec.lua`,
+-- or standalone with `luajit tests/workspaces_spec.lua` or `lua5.4 tests/workspaces_spec.lua`.
+-- Standalone runs stub the parts of Rex's API that the specs use (tests/rex_stub.lua).
 local root = debug.getinfo(1, "S").source:gsub("^@", ""):match("^(.*)/tests/[^/]+$") or "."
-package.path = root .. "/lua/?.lua;" .. root .. "/lua/?/init.lua;" .. package.path
+package.path = root .. "/lua/?.lua;" .. root .. "/lua/?/init.lua;" .. root .. "/tests/?.lua;" .. package.path
+local stub = require("rex_stub")
+local stubbed = stub.install()
+local layout = require("workspaces.layout")
+local util = require("workspaces.util")
 local files = require("workspaces.files")
 local shells = require("workspaces.shells")
 local capture = require("workspaces.capture")
@@ -142,6 +147,149 @@ check("bash history round trip", function()
   assert(entries[3].command == "multi\nline" and entries[4].command == "newest" and entries[4].time == 100)
 end)
 
+check("util splits on NUL bytes", function()
+  local parts = util.split_nul("a\0bc\0\0d")
+  assert(#parts == 3 and parts[1] == "a" and parts[2] == "bc" and parts[3] == "d")
+  assert(#util.split_nul("") == 0 and #util.split_nul("x")== 1)
+  assert(util.has_nul("a\0b") and not util.has_nul("ab"))
+end)
+
+local function expect_throws(label, message, fn)
+  check(label, function()
+    local ok, err = pcall(fn)
+    assert(not ok, "expected an error containing " .. message)
+    assert(tostring(err):find(message, 1, true), "expected " .. message .. ", got " .. tostring(err))
+  end)
+end
+
+local function make_pane(pane) return { pane = pane } end
+
+check("layout without windows is one pane", function()
+  local windows = layout.build({}, make_pane)
+  assert(#windows == 1 and windows[1].layout.pane ~= nil)
+  assert(#layout.build(nil, make_pane) == 1)
+end)
+check("layout builds splits, labels, and floating panes", function()
+  local windows = layout.build({
+    windows = {
+      {
+        label = "Main",
+        layout = { split = {
+          direction = "horizontal", ratio = 0.3,
+          before = { pane = { label = "left" } },
+          after = { split = { direction = "vertical", ratio = 0.5,
+            before = { pane = { label = "top" } }, after = { pane = { label = "bottom" } } } },
+        } },
+        floating = {
+          { bounds = { 0.1, 0.2, 0.5, 0.6 }, layout = { pane = { label = "float" } } },
+        },
+      },
+      { layout = { pane = {} } },
+    },
+  }, make_pane)
+  assert(#windows == 2 and windows[1].window_label == "Main" and windows[2].window_label == nil)
+  local split = windows[1].layout.split
+  assert(split.direction == "horizontal" and split.ratio == 0.3)
+  assert(split.before.pane.label == "left")
+  assert(split.after.split.direction == "vertical" and split.after.split.after.pane.label == "bottom")
+  local float = windows[1].floating[1]
+  assert(float.bounds[3] == 0.5 and float.layout.pane.label == "float")
+  assert(#windows[2].floating == 0)
+end)
+
+local function one(node, extra)
+  local window = { layout = node }
+  for key, value in pairs(extra or {}) do window[key] = value end
+  return { windows = { window } }
+end
+local function split_of(fields)
+  local split = { direction = "horizontal", ratio = 0.5, before = { pane = {} }, after = { pane = {} } }
+  for key, value in pairs(fields) do split[key] = value end
+  return { split = split }
+end
+local function floating(bounds)
+  return one({ pane = {} }, { floating = { { bounds = bounds, layout = { pane = {} } } } })
+end
+expect_throws("empty windows", "windows must be a nonempty array", function()
+  layout.build({ windows = {} }, make_pane)
+end)
+expect_throws("node needs pane or split", "requires a pane or a split", function()
+  layout.build(one({}), make_pane)
+end)
+expect_throws("node cannot be both", "requires a pane or a split", function()
+  layout.build(one({ pane = {}, split = {} }), make_pane)
+end)
+expect_throws("bad split direction", "horizontal or vertical", function()
+  layout.build(one(split_of({ direction = "diagonal" })), make_pane)
+end)
+expect_throws("split ratio of one", "between 0 and 1", function()
+  layout.build(one(split_of({ ratio = 1 })), make_pane)
+end)
+expect_throws("split ratio of zero", "between 0 and 1", function()
+  layout.build(one(split_of({ ratio = 0 })), make_pane)
+end)
+expect_throws("window label type", "labels must be strings", function()
+  layout.build(one({ pane = {} }, { label = 5 }), make_pane)
+end)
+expect_throws("floating needs four bounds", "bounds as [x, y, width, height]", function()
+  layout.build(floating({ 0, 0, 1 }), make_pane)
+end)
+expect_throws("floating bounds out of range", "between 0 and 1", function()
+  layout.build(floating({ 0, 0, 1.5, 1 }), make_pane)
+end)
+expect_throws("floating bounds overflow the tab", "fit inside the tab", function()
+  layout.build(floating({ 0.6, 0, 0.5, 0.5 }), make_pane)
+end)
+expect_throws("floating bounds need an area", "fit inside the tab", function()
+  layout.build(floating({ 0, 0, 0, 0.5 }), make_pane)
+end)
+check("floating bounds may fill the tab", function()
+  assert(layout.build(floating({ 0, 0, 1, 1 }), make_pane)[1].floating[1].bounds[4] == 1)
+end)
+
+check("pane_commands match labels and the default shell label", function()
+  local matcher = layout.pane_commands({ ["Port forward"] = { "a" }, shell = { "b", "c" } })
+  assert(matcher.take("Port forward")[1] == "a")
+  assert(#matcher.take(nil) == 2)
+  assert(matcher.take("other") == nil)
+  matcher.finish()
+end)
+expect_throws("pane_commands label used twice", "unique pane label: api", function()
+  local matcher = layout.pane_commands({ api = { "a" } })
+  matcher.take("api")
+  matcher.take("api")
+end)
+expect_throws("pane_commands label with no pane", "No pane in the workspace is labelled ghost", function()
+  local matcher = layout.pane_commands({ api = { "a" }, ghost = {} })
+  matcher.take("api")
+  matcher.finish()
+end)
+check("pane_commands with none configured", function()
+  local matcher = layout.pane_commands(nil)
+  assert(matcher.take("x") == nil)
+  matcher.finish()
+end)
+
+if stubbed then
+  check("stub rex.exec", function()
+    local ok = rex.exec({ "/bin/sh", "-c", 'printf "%s|" "$1"; echo oops >&2; exit 3', "sh", "it's a \"test\"" })
+    assert(not ok.ok and ok.code == 3 and ok.stdout == "it's a \"test\"|" and ok.stderr == "oops\n", ok.stdout)
+    assert(rex.exec({ "/bin/test", "-d", "/" }).ok)
+  end)
+  check("stub rex.json", function()
+    local value = rex.json.decode('{"a": [1, 2.5, -3e2], "b": {"c": "x\\ny \\u00e9 \\ud83d\\ude00"}, "t": true, "f": false}')
+    assert(value.a[2] == 2.5 and value.a[3] == -300 and value.t == true and value.f == false)
+    assert(value.b.c == "x\ny \195\169 \240\159\152\128")
+    local again = rex.json.decode(rex.json.encode(value, { indent = true }))
+    assert(again.b.c == value.b.c and again.a[1] == 1)
+    assert(rex.json.encode({ 1, "a" }) == '[1,"a"]' and rex.json.encode({ k = {} }) == '{"k":[]}')
+    local bad, err = rex.json.decode('{"a": }')
+    assert(bad == nil and err)
+    assert(rex.json.decode("{} x") == nil)
+  end)
+end
+
 run({ "/bin/rm", "-rf", dir })
 if #failures > 0 then error(#failures .. " of " .. count .. " failed:\n" .. table.concat(failures, "\n"), 0) end
+if stubbed then print(count .. " passed") end
 return count .. " passed"

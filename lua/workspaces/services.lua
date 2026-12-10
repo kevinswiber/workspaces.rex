@@ -1,5 +1,6 @@
 local M = {}
 local shells = require("workspaces.shells")
+local util = require("workspaces.util")
 local terminal = "com.superlogical.terminal"
 local shell = terminal .. ".shell"
 
@@ -15,7 +16,7 @@ function M.validate(services, path)
       "resume_services entries must be objects")
     check(type(service.pane) == "string" and service.pane:match("%S"), "resume_services requires a pane label")
     check(service.job == nil, "resume_services no longer supports job. Use command.")
-    check(type(service.command) == "string" and service.command:match("%S") and not service.command:find("%z"),
+    check(type(service.command) == "string" and service.command:match("%S") and not util.has_nul(service.command),
       "resume_services requires a command")
     check(type(service.port) == "number" and service.port % 1 == 0 and service.port >= 1 and service.port <= 65535,
       "resume_services requires a TCP port")
@@ -27,7 +28,7 @@ function M.validate(services, path)
       check(type(service.environment) == "table", "resume_services environment must be an object")
       for name, value in pairs(service.environment) do
         check(type(name) == "string" and name:match("^[%a_][%w_]*$")
-          and type(value) == "string" and not value:find("%z"), "resume_services environment must map names to strings")
+          and type(value) == "string" and not util.has_nul(value), "resume_services environment must map names to strings")
       end
     end
   end

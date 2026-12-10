@@ -1,4 +1,5 @@
 local M = {}
+local util = require("workspaces.util")
 
 local function read_optional(path)
   local file, err = io.open(path, "r")
@@ -252,7 +253,7 @@ local function read_history(store, key, shell)
   local entries = {}
   if shell == "fish" then
     local output = fish_history(store, key, "builtin history search --null --max 200 --show-time='%s '")
-    for entry in output:gmatch("[^%z]+") do
+    for _, entry in ipairs(util.split_nul(output)) do
       local time, command = entry:match("^(%d+) (.*)$")
       entries[#entries + 1] = { time = tonumber(time), command = command or entry }
     end

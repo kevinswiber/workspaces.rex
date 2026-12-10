@@ -1,5 +1,6 @@
 local M = {}
 local services = require("workspaces.services")
+local util = require("workspaces.util")
 
 local function read_file(path)
   local file, err = io.open(path, "r")
@@ -60,7 +61,7 @@ local function read_workspace(store, path, name, history_path)
       check(type(commands) == "table", "pane_commands entries must be command arrays")
       for index, command in pairs(commands) do
         check(type(index) == "number" and index >= 1 and index <= #commands
-          and type(command) == "string" and command:match("%S") and not command:find("%z"),
+          and type(command) == "string" and command:match("%S") and not util.has_nul(command),
           "pane_commands entries must be nonempty command strings")
       end
     end
@@ -120,7 +121,7 @@ function M.load(store)
     "(", "-name", "*.json", "-o", "-name", "*.history.txt", ")", "-print0",
   })
   local files, json = {}, {}
-  for path in listing:gmatch("[^%z]+") do
+  for _, path in ipairs(util.split_nul(listing)) do
     files[path] = true
     if path:sub(-5) == ".json" then json[#json + 1] = path end
   end
