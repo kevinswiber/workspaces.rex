@@ -23,6 +23,44 @@ function __rex_ws_state_dir
     end
 end
 
+# True when the isolated history in use belongs to a session that has closed:
+# its marker and record are gone. Cleanup has deleted the history file, or
+# will, so nothing may write it again.
+function __rex_ws_history_closed
+    set -q __rex_ws_history_active; or return 1
+    string match -qr '^ws_[0-9a-f_]{36}_[0-9a-f]{32}$' -- "$fish_history"; or return 1
+    set -l session (string replace -r '_[0-9a-f]{32}$' '' -- "$fish_history")
+    set -l state_dir (__rex_ws_state_dir)
+    not test -e "$state_dir/$session"; and not test -e "$state_dir/$session.json"
+end
+
+# fish writes each command to history before running it, so a command typed at
+# a prompt shown before the session closed would recreate the closed session's
+# file. fish 4 asks fish_should_add_to_history first. This wraps any existing
+# definition, and otherwise keeps fish's rule of skipping commands that start
+# with a space.
+function __rex_ws_history_filter
+    set -q __rex_ws_history_filtered; and return
+    set -g __rex_ws_history_filtered 1
+    if functions -q fish_should_add_to_history
+        functions -c fish_should_add_to_history __rex_ws_should_add_to_history
+    end
+    function fish_should_add_to_history
+        if __rex_ws_history_closed
+            # fish saves the history on exit even with nothing new, which
+            # would create the file again. An empty name keeps it in memory.
+            set -g fish_history ''
+            return 1
+        end
+        if functions -q __rex_ws_should_add_to_history
+            __rex_ws_should_add_to_history $argv
+            return
+        end
+        string match -q ' *' -- "$argv[1]"; and return 1
+        return 0
+    end
+end
+
 function __rex_ws_history_apply
     set -q fish_private_mode; and return
     set -l history_key "$argv[1]"
@@ -33,6 +71,7 @@ function __rex_ws_history_apply
                 set -g __rex_ws_history_previous $fish_history
             end
             set -g __rex_ws_history_active 1
+            __rex_ws_history_filter
         end
         if test "$fish_history" != "$history_key"
             set -g fish_history "$history_key"

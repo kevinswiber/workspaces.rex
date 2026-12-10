@@ -228,6 +228,8 @@ Set `shell` in a workspace file, or the plugin's `shell` option, to choose which
 
 Session records and history markers live in `${XDG_STATE_HOME:-~/.local/state}/rex/workspaces/`. Isolated histories live in fish's data directory (`${XDG_DATA_HOME:-~/.local/share}/fish`) for fish, and in the state directory's `history/` subdirectory for zsh and bash. All are named after the Rex session (`ws_<session>`). Join files live in the state directory's `joins/` subdirectory, one per joined pane, named after the pane's block ID and holding the joined session's `ws_<session>`. A background watcher removes a session's files, and the join files that point at it, when the session closes. **Preview Workspace History Cleanup** lists any left behind.
 
+A pane still using a closed session's isolated history, such as one that joined it, stops writing that history at once, so the deleted file stays deleted. A command typed before the pane's next prompt stays in memory only, and the prompt returns the pane to its own history. fish 4 does this through `fish_should_add_to_history`, wrapping your own definition if you have one. bash does it with an `EXIT` trap, which is skipped if the shell already has one.
+
 ## Security and trust
 
 - **Workspace files run shell commands.** `startup`, `pane_commands`, and `resume_services` commands are run by your shell, or typed into it, with your permissions. Treat a workspace file like a shell script, and only use files you trust. Seeded history is not run, but a seeded command is one Up away from running.

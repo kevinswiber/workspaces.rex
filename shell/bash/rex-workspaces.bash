@@ -28,6 +28,31 @@ __rex_ws_session() {
     __rex_ws_session_block=$REX_BLOCK
 }
 
+# True when the isolated history in use belongs to a session that has closed:
+# its marker and record are gone. Cleanup has deleted the history file, or
+# will, so nothing may write it again.
+__rex_ws_history_closed() {
+    local key=${__rex_ws_history_key-}
+    [[ -n ${__rex_ws_history_active-} && $key == ws_*_* ]] || return 1
+    local session=${key%_*}
+    [[ ! -e $__rex_ws_state/$session && ! -e $__rex_ws_state/$session.json ]]
+}
+
+# Writes new commands to the history file, unless its session has closed.
+__rex_ws_history_append() {
+    [[ -n ${HISTFILE-} ]] || return 0
+    __rex_ws_history_closed || history -a
+}
+
+# bash saves the history when it exits, after the EXIT trap runs. A command
+# typed at a prompt shown before the session closed would recreate the closed
+# session's file. This is installed while history is isolated, unless the
+# shell already has an EXIT trap.
+__rex_ws_on_exit() {
+    __rex_ws_history_closed && HISTFILE=
+    return 0
+}
+
 # With a key, switches to that isolated history; an empty key keeps no history
 # file. Without an argument, restores the history the shell had before.
 __rex_ws_history_apply() {
@@ -36,7 +61,7 @@ __rex_ws_history_apply() {
         [[ -n $key ]] && file=$__rex_ws_state/history/$key.bash_history
         if [[ -n ${__rex_ws_history_active-} ]]; then
             [[ ${__rex_ws_history_key-} == "$key" ]] && return 0
-            [[ -n ${HISTFILE-} ]] && history -a
+            __rex_ws_history_append
         else
             __rex_ws_history_active=1
             __rex_ws_history_previous=${HISTFILE-}
@@ -51,6 +76,7 @@ __rex_ws_history_apply() {
             # and histappend keeps exiting panes from overwriting the others.
             [[ -n ${HISTTIMEFORMAT+1} ]] || HISTTIMEFORMAT=
             shopt -s histappend
+            [[ -n $(trap -p EXIT) ]] || trap __rex_ws_on_exit EXIT
         fi
         history -c
         if [[ -n $file ]]; then
@@ -63,7 +89,8 @@ __rex_ws_history_apply() {
         fi
         __rex_ws_history_key=$key
     elif [[ -n ${__rex_ws_history_active-} ]]; then
-        [[ -n ${HISTFILE-} ]] && history -a
+        __rex_ws_history_append
+        [[ $(trap -p EXIT) == "trap -- '__rex_ws_on_exit' EXIT" ]] && trap - EXIT
         history -c
         if [[ -n $__rex_ws_history_previous_set ]]; then
             HISTFILE=$__rex_ws_history_previous
@@ -268,7 +295,7 @@ __rex_ws_prompt() {
     [[ ${REXWS_COMMANDS_BLOCK-} == "$REX_BLOCK" && -z ${REXWS_PANE-} ]] && __rex_ws_run_pane_commands
     # Write each command to the isolated history at once, as fish does, so
     # other panes and Save History see it.
-    [[ -n ${__rex_ws_history_key-} ]] && history -a
+    [[ -n ${__rex_ws_history_key-} ]] && __rex_ws_history_append
     return "$code"
 }
 

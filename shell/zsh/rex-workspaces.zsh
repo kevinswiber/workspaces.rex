@@ -26,6 +26,22 @@ __rex_ws_session() {
     typeset -g __rex_ws_session_key=$key __rex_ws_session_block=$REX_BLOCK
 }
 
+# True when the isolated history in use belongs to a session that has closed:
+# its marker and record are gone. Cleanup has deleted the history file, or
+# will, so nothing may write it again.
+__rex_ws_history_closed() {
+    local key=${__rex_ws_history_key-}
+    [[ -n ${__rex_ws_history_active-} && $key == ws_*_* ]] || return 1
+    local session=${key%_*}
+    [[ ! -e $__rex_ws_state/$session && ! -e $__rex_ws_state/$session.json ]]
+}
+
+# Popping or leaving a closed session's history must not write its file.
+__rex_ws_history_drop_closed() {
+    __rex_ws_history_closed && unset HISTFILE
+    return 0
+}
+
 # With a key, switches to that isolated history; an empty key keeps no history
 # file. Without an argument, restores the history the shell had before.
 __rex_ws_history_apply() {
@@ -33,6 +49,7 @@ __rex_ws_history_apply() {
         local key=$1
         if [[ -n ${__rex_ws_history_active-} ]]; then
             [[ ${__rex_ws_history_key-} == "$key" ]] && return 0
+            __rex_ws_history_drop_closed
             fc -P
         else
             typeset -g __rex_ws_history_active=1
@@ -57,6 +74,7 @@ __rex_ws_history_apply() {
         fi
         typeset -g __rex_ws_history_key=$key
     elif [[ -n ${__rex_ws_history_active-} ]]; then
+        __rex_ws_history_drop_closed
         fc -P
         (( ${#__rex_ws_history_options} )) && unsetopt $__rex_ws_history_options
         unset __rex_ws_history_active __rex_ws_history_key __rex_ws_history_options
@@ -246,5 +264,19 @@ __rex_ws_precmd() {
     return 0
 }
 
+# A command typed at a prompt shown before the session closed would reach the
+# closed session's file: inc_append_history writes it as it runs, and exit
+# saves the history. Either one creates the file even when the line is kept
+# out, so drop the file name and keep the line in memory only.
+__rex_ws_addhistory() {
+    if __rex_ws_history_closed; then
+        unset HISTFILE
+        return 2
+    fi
+    return 0
+}
+
 autoload -Uz add-zsh-hook
 add-zsh-hook precmd __rex_ws_precmd
+add-zsh-hook zshaddhistory __rex_ws_addhistory
+add-zsh-hook zshexit __rex_ws_history_drop_closed
