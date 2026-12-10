@@ -94,7 +94,7 @@ end
 function M.exec(argv)
   local result, err = rex.exec(argv, { timeout = 5 })
   if not result or not result.ok then
-    error(err or result.stderr ~= "" and result.stderr or ("Command failed: " .. argv[1]), 0)
+    error(err or (result and result.stderr ~= "" and result.stderr) or ("Command failed: " .. argv[1]), 0)
   end
   return result.stdout
 end
