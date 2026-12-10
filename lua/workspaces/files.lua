@@ -25,7 +25,9 @@ function M.expand_cwd(path)
   return path
 end
 
-local function read_workspace(path, name, history_path)
+local shells = { fish = true, zsh = true, bash = true }
+
+local function read_workspace(store, path, name, history_path)
   local workspace = M.decode(read_file(path), path)
 
   local function check(condition, message)
@@ -40,6 +42,8 @@ local function read_workspace(path, name, history_path)
     "active_tab must be a tab label or a positive tab number")
   check(workspace.cwd == nil or type(workspace.cwd) == "string", "cwd must be a string")
   check(workspace.startup == nil or type(workspace.startup) == "string", "startup must be a string")
+  check(workspace.shell == nil or shells[workspace.shell], 'shell must be "fish", "zsh", or "bash"')
+  workspace.shell = workspace.shell or store.shell or "fish"
   check(workspace.exit_with_startup == nil or type(workspace.exit_with_startup) == "boolean",
     "exit_with_startup must be a boolean")
   check(workspace.startup_in_new_panes == nil or type(workspace.startup_in_new_panes) == "boolean",
@@ -127,7 +131,7 @@ function M.load(store)
     local name = path:match("/([^/]+)%.json$")
     if not name then error(path .. ": workspace filename needs a name before .json", 0) end
     local sidecar = dir .. "/" .. name .. ".history.txt"
-    workspaces[#workspaces + 1] = read_workspace(path, name, files[sidecar] and sidecar)
+    workspaces[#workspaces + 1] = read_workspace(store, path, name, files[sidecar] and sidecar)
   end
   return workspaces
 end

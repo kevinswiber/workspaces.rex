@@ -93,8 +93,7 @@ local function fish_history(store, key, script, args)
   return result.stdout
 end
 
-function M.seed_history(store, key, commands)
-  if not commands or #commands == 0 then return end
+local function fish_seed(store, key, commands)
   local reversed = {}
   for i = #commands, 1, -1 do reversed[#reversed + 1] = commands[i] end
   fish_history(store, key, [[
@@ -110,20 +109,166 @@ function M.seed_history(store, key, commands)
   ]], reversed)
 end
 
--- Prepares a new isolated history: a copy of the shared fish history when the
--- workspace inherits it, then the seed. Returns the times that separate
--- inherited, seeded, and session commands.
-function M.prepare_history(store, key, history)
-  local started = os.time()
-  if history.inherit then
-    local shared = store.data .. "/fish_history"
-    local exists = rex.exec({ "/bin/test", "-f", shared })
-    if exists and exists.ok then
-      store.exec({ "/bin/cp", shared, store.data .. "/" .. key .. "_history" })
+-- zsh keeps bytes that it uses internally behind a 0x83 Meta byte, with bit 5
+-- flipped. Encoding every byte in the Meta range this way reads back the same.
+local function metafy(text)
+  return (text:gsub("[\131-\162]", function(c)
+    local b = c:byte()
+    return "\131" .. string.char(b % 64 >= 32 and b - 32 or b + 32)
+  end))
+end
+
+local function unmetafy(text)
+  return (text:gsub("\131(.)", function(c)
+    local b = c:byte()
+    return string.char(b % 64 >= 32 and b - 32 or b + 32)
+  end))
+end
+
+-- Formats history entries, oldest first, in a zsh or bash history file.
+function M.format_entries(shell, entries)
+  local lines = {}
+  for _, entry in ipairs(entries) do
+    if shell == "zsh" then
+      -- Extended history: ": <start>:<duration>;<command>", with each newline
+      -- inside a command escaped by a backslash.
+      lines[#lines + 1] = (": %d:0;%s\n"):format(entry.time, (metafy(entry.command):gsub("\n", "\\\n")))
+    else
+      lines[#lines + 1] = ("#%d\n%s\n"):format(entry.time, entry.command)
     end
   end
-  M.seed_history(store, key, history.seed)
+  return table.concat(lines)
+end
+
+-- Formats commands as history file entries, oldest first, so that the first
+-- command is the newest entry and the first one Up recalls.
+function M.format_history(shell, commands, time)
+  local entries = {}
+  for i = #commands, 1, -1 do entries[#entries + 1] = { time = time, command = commands[i] } end
+  return M.format_entries(shell, entries)
+end
+
+-- Parses a zsh or bash history file into entries, oldest first. Each entry has
+-- a command and, when the file records it, a time.
+function M.parse_history(shell, content)
+  local entries = {}
+  if shell == "zsh" then
+    local current
+    for line in content:gmatch("([^\n]*)\n?") do
+      if current and current.command:sub(-1) == "\\" then
+        current.command = current.command:sub(1, -2) .. "\n" .. line
+      elseif line ~= "" then
+        local time, command = line:match("^: (%d+):%d+;(.*)$")
+        current = { time = tonumber(time), command = command or line }
+        entries[#entries + 1] = current
+      end
+    end
+    for _, entry in ipairs(entries) do entry.command = unmetafy(entry.command) end
+  else
+    -- With timestamps, every line up to the next "#<time>" line is part of the
+    -- same command. Without them, each line is a command.
+    local time, current
+    for line in content:gmatch("([^\n]*)\n?") do
+      local stamp = line:match("^#(%d+)$")
+      if stamp then
+        time, current = tonumber(stamp), nil
+      elseif current and time then
+        current.command = current.command .. "\n" .. line
+      elseif line ~= "" then
+        current = { time = time, command = line }
+        entries[#entries + 1] = current
+        if not time then current = nil end
+      end
+    end
+    for _, entry in ipairs(entries) do entry.command = entry.command:gsub("\n+$", "") end
+  end
+  return entries
+end
+
+local function append_file(path, text)
+  local file, err = io.open(path, "a")
+  if not file then error(err, 0) end
+  local wrote, write_err = file:write(text)
+  local closed, close_err = file:close()
+  if not wrote or not closed then error(write_err or close_err, 0) end
+end
+
+-- The history file a shell keeps when no workspace isolates it.
+local function shared_history(store, shell)
+  local home = assert(os.getenv("HOME"))
+  if shell == "fish" then return store.data .. "/fish_history" end
+  if shell == "zsh" then
+    local zdotdir = os.getenv("ZDOTDIR")
+    return (zdotdir and zdotdir ~= "" and zdotdir or home) .. "/.zsh_history"
+  end
+  return home .. "/.bash_history"
+end
+
+function M.seed_history(store, key, commands, shell)
+  if not commands or #commands == 0 then return end
+  shell = shell or "fish"
+  if shell == "fish" then return fish_seed(store, key, commands) end
+  local now = os.time()
+  local path = store.history_file(shell, key)
+  local existing = read_optional(path)
+  local separator = existing and existing ~= "" and existing:sub(-1) ~= "\n" and "\n" or ""
+  append_file(path, separator .. M.format_history(shell, commands, now))
+  -- Commands typed in the session must have a later time than the seed.
+  while os.time() <= now do rex.exec({ "/bin/sleep", "0.1" }) end
+end
+
+-- Prepares a new isolated history: a copy of the shell's shared history when
+-- the workspace inherits it, then the seed. Returns the times that separate
+-- inherited, seeded, and session commands.
+function M.prepare_history(store, key, history, shell)
+  shell = shell or "fish"
+  local started = os.time()
+  local path = store.history_file(shell, key)
+  if shell ~= "fish" then store.exec({ "/bin/mkdir", "-p", "-m", "700", store.history }) end
+  if history.inherit then
+    local shared = shared_history(store, shell)
+    local exists = rex.exec({ "/bin/test", "-f", shared })
+    if exists and exists.ok and shell == "fish" then
+      store.exec({ "/bin/cp", shared, path })
+    elseif exists and exists.ok then
+      -- Give untimed entries a time before the session, so that the shell
+      -- doesn't write them again as new and Save History labels them inherited.
+      local entries = M.parse_history(shell, read_optional(shared) or "")
+      for _, entry in ipairs(entries) do entry.time = entry.time or started - 1 end
+      local file, err = io.open(path, "w")
+      if not file then error(err, 0) end
+      file:close()
+      store.exec({ "/bin/chmod", "600", path })
+      append_file(path, M.format_entries(shell, entries))
+    end
+  end
+  M.seed_history(store, key, history.seed, shell)
   return { history_started = started, history_seeded = os.time() }
+end
+
+-- Returns up to 200 commands from a history, newest first, each with its time
+-- when the history recorded one.
+local function read_history(store, key, shell)
+  local entries = {}
+  if shell == "fish" then
+    local output = fish_history(store, key, "builtin history search --null --max 200 --show-time='%s '")
+    for entry in output:gmatch("[^%z]+") do
+      local time, command = entry:match("^(%d+) (.*)$")
+      entries[#entries + 1] = { time = tonumber(time), command = command or entry }
+    end
+    return entries
+  end
+  local parsed = M.parse_history(shell, read_optional(store.history_file(shell, key)) or "")
+  local seen = {}
+  for i = #parsed, 1, -1 do
+    local entry = parsed[i]
+    if not seen[entry.command] then
+      seen[entry.command] = true
+      entries[#entries + 1] = entry
+      if #entries == 200 then break end
+    end
+  end
+  return entries
 end
 
 function M.pick_history(store, id)
@@ -131,15 +276,17 @@ function M.pick_history(store, id)
   if not key then error("Isolate this session's history before saving it.", 0) end
   local record = store.record(id) or {}
   local started, seeded = record.history_started, record.history_seeded
+  local shell = record.shell or store.shell
 
-  local output = fish_history(store, key, "builtin history search --null --max 200 --show-time='%s '")
   local groups = { {}, {}, {} }
-  for entry in output:gmatch("[^%z]+") do
-    local time, command = entry:match("^(%d+) (.*)$")
-    time = tonumber(time)
-    command = command or entry
+  for _, entry in ipairs(read_history(store, key, shell)) do
+    local time, command = entry.time, entry.command
     local group, subtitle = 1, nil
-    if time and seeded and time < seeded then
+    if not time and shell ~= "fish" then
+      -- zsh and bash write times only with extended history or HISTTIMEFORMAT,
+      -- which the hooks turn on for isolated history. Untimed lines were inherited.
+      group, subtitle = 3, "Inherited from shared history"
+    elseif time and seeded and time < seeded then
       if started and time < started then
         group, subtitle = 3, "Inherited from shared history"
       else

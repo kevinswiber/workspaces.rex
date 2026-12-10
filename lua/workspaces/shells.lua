@@ -1,0 +1,83 @@
+-- What differs between the shells that workspace panes run: how a pane starts,
+-- how text is quoted, and how a resumed service's command is written.
+local M = {}
+
+function M.quote(shell, value)
+  if shell == "fish" then return "'" .. value:gsub("[\\']", "\\%0") .. "'" end
+  return "'" .. value:gsub("'", "'\\''") .. "'"
+end
+
+-- Fish runs this after its config. The hook defines __rex_ws_pane_start, which
+-- applies the pane's history and either hands off to the startup command or
+-- leaves it in __rex_ws_pane_startup to run here, at the top level.
+local fish_init = [[
+if functions -q __rex_ws_pane_start
+    __rex_ws_pane_start
+    if set -q __rex_ws_pane_startup
+        set -g __rex_ws_startup_status 0
+        eval $__rex_ws_pane_startup
+        or set __rex_ws_startup_status $status
+        set -e __rex_ws_pane_startup
+        __rex_ws_pane_started $__rex_ws_startup_status
+        set -e __rex_ws_startup_status
+    else
+        __rex_ws_pane_started 0
+    end
+else
+    echo 'Approve the workspaces.rex fish hook in Plugins: Shell Hooks, then open a new pane.' >&2
+    sleep 10
+    exit 1
+end]]
+
+-- Returns the command, environment, and whether Rex starts it as a login shell,
+-- for a workspace pane's shell. The bootstrap for each shell checks that the
+-- hook is loaded, then lets it act on the REXWS_ variables.
+function M.pane(store, shell, env)
+  local path = assert(store.shell_path(shell), "Could not find " .. shell .. ". Set the plugin's " .. shell .. " option.")
+  env.REXWS_PANE = "1"
+  env.REXWS_SHELL = path
+  if shell == "fish" then
+    return { path, "--init-command", fish_init }, env, true
+  elseif shell == "zsh" then
+    -- zsh reads .zshenv from ZDOTDIR. The bootstrap's .zshenv restores the
+    -- user's ZDOTDIR, so the rest of their startup files load as usual.
+    local zdotdir = os.getenv("ZDOTDIR")
+    if zdotdir and zdotdir ~= "" then env.REXWS_ZDOTDIR = zdotdir end
+    env.ZDOTDIR = store.root .. "/shell/bootstrap/zsh"
+    return { path, "-l" }, env, false
+  end
+  -- A login bash ignores --rcfile, so the bootstrap reads the login files itself.
+  return { path, "--rcfile", store.root .. "/shell/bootstrap/bash/bashrc", "-i" }, env, false
+end
+
+-- Returns the text Rex pastes into an idle service pane: check the pane's
+-- environment, change to the workspace directory, and run the command.
+function M.resume_text(shell, cwd, environment, command)
+  local names = {}
+  for name in pairs(environment or {}) do names[#names + 1] = name end
+  table.sort(names)
+  local home = assert(os.getenv("HOME"))
+  local checks = {}
+  for _, name in ipairs(names) do
+    local expected = environment[name]
+    if expected:sub(1, 2) == "~/" then expected = home .. expected:sub(2) end
+    if shell == "fish" then
+      checks[#checks + 1] = ("test (count $%s) -eq 1; and test \"$%s\" = %s"):format(name, name, M.quote(shell, expected))
+    else
+      checks[#checks + 1] = ("[ \"${%s-}\" = %s ]"):format(name, M.quote(shell, expected))
+    end
+  end
+  local message = "Resume skipped: " .. table.concat(names, ", ") .. " does not match this workspace."
+  if #names > 1 then message = "Resume skipped: " .. table.concat(names, ", ") .. " do not match this workspace." end
+  local skipped = "echo " .. M.quote(shell, message) .. " >&2"
+  if shell == "fish" then
+    local run = "builtin cd -- " .. M.quote(shell, cwd) .. "; and begin\n" .. command .. "\nend"
+    if #checks == 0 then return run end
+    return "if " .. table.concat(checks, "; and ") .. "\n" .. run .. "\nelse\n" .. skipped .. "\nend"
+  end
+  local run = "builtin cd -- " .. M.quote(shell, cwd) .. " && {\n" .. command .. "\n}"
+  if #checks == 0 then return run end
+  return "if " .. table.concat(checks, " && ") .. "; then\n" .. run .. "\nelse\n" .. skipped .. "\nfi"
+end
+
+return M

@@ -1,4 +1,5 @@
 local M = {}
+local shells = require("workspaces.shells")
 local terminal = "com.superlogical.terminal"
 local shell = terminal .. ".shell"
 
@@ -104,56 +105,26 @@ local function check_listener(block, service)
   return ("Port %d is in use by %s"):format(service.port, table.concat(conflicts, ", "))
 end
 
-local function request(store, block, service, workspace, history, command)
+-- Types the service's command into its pane when the pane's shell is idle at
+-- a prompt. Rex can't see text the user has typed but not run, so the command
+-- is appended to it.
+local function request(block, service, workspace, command)
   local listener = check_listener(block, service)
   if listener then return listener end
 
   local process = rex.block.call(terminal, "process", { block_id = block })
-  local fish = process and process.foreground
-  if not fish or fish.name ~= "fish" or not fish.pid then return "Pane is busy or is not running fish" end
-  local path = store.state .. "/service-requests/" .. block .. "." .. fish.pid
-  local ready = io.open(path .. ".ready", "r")
-  if not ready then return "Open a fresh fish shell in this pane to enable service recovery" end
-  local started_at = ready:read("*l")
-  ready:close()
-  -- A ready file can survive a crash. Verify it belongs to this fish process
-  -- before signaling, even if the OS has reused the PID.
-  local start = rex.exec({ "/bin/ps", "-o", "lstart=", "-p", tostring(fish.pid) }, { timeout = 1 })
-  if not started_at or not start or not start.ok or start.stdout:match("^%s*(.-)%s*$") ~= started_at then
-    return "Open a fresh fish shell in this pane to enable service recovery"
-  end
-  local pending = io.open(path .. ".json", "r")
-  if pending then
-    local prior = rex.json.decode(pending:read("*a"))
-    pending:close()
-    if type(prior) == "table" and type(prior.expires) == "number" and prior.expires >= os.time() then
-      return "A resume request is already pending"
-    end
-  end
-  local data, encode_err = rex.json.encode({
-    history = history, cwd = workspace.cwd, command = command,
-    environment = service.environment or {}, expires = os.time() + 5,
+  local foreground = process and process.foreground
+  local name = foreground and foreground.name and foreground.name:gsub("^%-", ""):match("([^/]+)$")
+  if name ~= workspace.shell then return "Pane is busy or is not running " .. workspace.shell end
+  local text = shells.resume_text(workspace.shell, workspace.cwd, service.environment, command)
+  -- A typed space before the paste keeps the command out of fish history, and
+  -- out of zsh and bash history with hist_ignore_space or HISTCONTROL=ignorespace.
+  -- Fish trims leading space from a paste into an empty command line.
+  local sent, err = rex.block.call(terminal, "input", {
+    block_id = block, parts = { { text = " " }, { paste = text }, { key = "enter" } },
   })
-  if not data then return encode_err end
-  local file, err = io.open(path .. ".tmp", "w")
-  if not file then return err end
-  local wrote, write_err = file:write(data)
-  local closed, close_err = file:close()
-  if not wrote or not closed then
-    os.remove(path .. ".tmp")
-    return write_err or close_err
-  end
-  local published, rename_err = os.rename(path .. ".tmp", path .. ".json")
-  if not published then
-    os.remove(path .. ".tmp")
-    return rename_err
-  end
-  local signaled = rex.exec({ "/bin/kill", "-USR2", tostring(fish.pid) }, { timeout = 1 })
-  if not signaled or not signaled.ok then
-    os.remove(path .. ".json")
-    return "Fish exited before it could receive the request"
-  end
-  return "Resume requested"
+  if not sent then return "Could not send the command: " .. tostring(err) end
+  return "Resume command sent"
 end
 
 local function service_command(store, service, workspace, jobs)
@@ -164,10 +135,10 @@ local function service_command(store, service, workspace, jobs)
   end
   local launcher = store.resume_launcher
   if not launcher then return nil, "Set resume_launcher to run named jobs" end
-  return "'" .. launcher:gsub("[\\']", "\\%0") .. "' run " .. service.job
+  return shells.quote(workspace.shell, launcher) .. " run " .. service.job
 end
 
-function M.resume(store, workspace, view, history, jobs)
+function M.resume(store, workspace, view, jobs)
   assert(workspace.resume_services, "This workspace has no services configured for resume.")
   local server, err = rex.call("server.status")
   if not server then error(err, 0) end
@@ -178,7 +149,7 @@ function M.resume(store, workspace, view, history, jobs)
     local status
     if block then
       local command, command_err = service_command(store, service, workspace, jobs)
-      status = command and request(store, block, service, workspace, history, command) or command_err
+      status = command and request(block, service, workspace, command) or command_err
     elseif block == false then
       status = "More than one local terminal pane has this label"
     else

@@ -3,6 +3,8 @@
 local root = debug.getinfo(1, "S").source:gsub("^@", ""):match("^(.*)/tests/[^/]+$") or "."
 package.path = root .. "/lua/?.lua;" .. root .. "/lua/?/init.lua;" .. package.path
 local files = require("workspaces.files")
+local shells = require("workspaces.shells")
+local capture = require("workspaces.capture")
 
 local function run(argv)
   local result = rex.exec(argv, { timeout = 5 })
@@ -73,6 +75,60 @@ expect_error("unknown history field", { ["a.json"] = '{"cwd": "~", "history": {"
 expect_error("relative cwd", { ["a.json"] = '{"cwd": "src"}' }, "cwd must be an absolute path")
 expect_error("startup_in_new_panes without startup", { ["a.json"] = '{"startup_in_new_panes": true}' },
   "startup_in_new_panes requires a startup command")
+
+expect("shell defaults to the plugin's shell", { ["a.json"] = '{"cwd": "~"}' }, function(w)
+  assert(w.shell == "fish")
+end)
+expect("workspace shell overrides the plugin's", { ["a.json"] = '{"cwd": "~", "shell": "zsh"}' }, function(w)
+  assert(w.shell == "zsh")
+end)
+expect("bash is a workspace shell", { ["a.json"] = '{"cwd": "~", "shell": "bash"}' }, function(w)
+  assert(w.shell == "bash")
+end)
+expect_error("unknown shell", { ["a.json"] = '{"cwd": "~", "shell": "tcsh"}' },
+  'shell must be "fish", "zsh", or "bash"')
+expect_error("shell must be a string", { ["a.json"] = '{"cwd": "~", "shell": true}' },
+  'shell must be "fish", "zsh", or "bash"')
+store.shell = "bash"
+expect("plugin shell is the default", { ["a.json"] = '{"cwd": "~"}' }, function(w)
+  assert(w.shell == "bash")
+end)
+store.shell = nil
+
+local function check(label, fn)
+  count = count + 1
+  local ok, problem = pcall(fn)
+  if not ok then failures[#failures + 1] = label .. ": " .. tostring(problem) end
+end
+
+check("quoting", function()
+  assert(shells.quote("fish", [[it's a \ path]]) == [['it\'s a \\ path']])
+  assert(shells.quote("zsh", "it's") == [['it'\''s']])
+end)
+check("resume text checks the environment", function()
+  local text = shells.resume_text("zsh", "/w d", { B = "~/x", A = "it's" }, "npm run server # comment")
+  local home = os.getenv("HOME")
+  assert(text == "if [ \"${A-}\" = 'it'\\''s' ] && [ \"${B-}\" = '" .. home .. "/x' ]; then\n"
+    .. "builtin cd -- '/w d' && {\nnpm run server # comment\n}\nelse\n"
+    .. "echo 'Resume skipped: A, B do not match this workspace.' >&2\nfi", text)
+  assert(shells.resume_text("fish", "/w", nil, "make") == "builtin cd -- '/w'; and begin\nmake\nend")
+end)
+check("zsh history round trip", function()
+  local commands = { "newest", "multi\nline \\ end", "caf\195\169 \226\128\148 \131" }
+  local text = capture.format_history("zsh", commands, 100)
+  assert(text:sub(1, 9) == ": 100:0;c", text)
+  local entries = capture.parse_history("zsh", "plain\n" .. text)
+  assert(#entries == 4 and entries[1].command == "plain" and entries[1].time == nil)
+  assert(entries[4].command == "newest" and entries[4].time == 100)
+  assert(entries[3].command == commands[2] and entries[2].command == commands[3])
+end)
+check("bash history round trip", function()
+  local text = capture.format_history("bash", { "newest", "multi\nline" }, 100)
+  assert(text == "#100\nmulti\nline\n#100\nnewest\n", text)
+  local entries = capture.parse_history("bash", "old one\nold two\n" .. text)
+  assert(#entries == 4 and entries[2].command == "old two" and entries[2].time == nil)
+  assert(entries[3].command == "multi\nline" and entries[4].command == "newest" and entries[4].time == 100)
+end)
 
 run({ "/bin/rm", "-rf", dir })
 if #failures > 0 then error(#failures .. " of " .. count .. " failed:\n" .. table.concat(failures, "\n"), 0) end

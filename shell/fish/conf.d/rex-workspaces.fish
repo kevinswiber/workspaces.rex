@@ -156,19 +156,31 @@ function __rex_ws_report_pane_status --argument-names state message
     printf '\e]7501;id=rex-workspace/pane-commands:state=%s:app=rex-workspace:msg=%s\a' "$state" "$encoded"
 end
 
+function __rex_ws_clear_pane_commands
+    if set -q REXWS_COMMANDS
+        for index in (seq 1 $REXWS_COMMANDS)
+            set -e REXWS_COMMAND_$index
+        end
+    end
+    set -e REXWS_COMMANDS REXWS_COMMANDS_BLOCK REXWS_HISTORY __rex_ws_poststart_initialized
+end
+
 function __rex_ws_run_pane_commands
-    set -q __rex_ws_poststart_commands; or return
-    set -l block "$__rex_ws_poststart_block"
-    set -l history_key "$__rex_ws_poststart_history"
-    set -l payload "$__rex_ws_poststart_commands"
-    set -eg __rex_ws_poststart_block __rex_ws_poststart_history __rex_ws_poststart_commands __rex_ws_poststart_initialized
+    set -q REXWS_COMMANDS; or return
+    set -l block "$REXWS_COMMANDS_BLOCK"
+    set -l history_key "$REXWS_HISTORY"
+    set -l commands
+    for index in (seq 1 $REXWS_COMMANDS)
+        set -l name REXWS_COMMAND_$index
+        set -a commands "$$name"
+    end
+    __rex_ws_clear_pane_commands
 
     test "$block" = "$REX_BLOCK"; or return
     if test -n "$history_key"; and test "$history_key" != "$fish_history"
         echo 'Could not run pane commands: workspace history is inactive.' >&2
         return 1
     end
-    set -l commands (printf '%s' "$payload" | command jq -j '.[] | ., "\u0000"' | string split0)
     set -q commands[1]; or return 1
     __rex_ws_report_pane_status working 'Running workspace pane commands'
     for command in $commands
@@ -189,87 +201,58 @@ function __rex_ws_run_pane_commands
     return 0
 end
 
-if set -q REX_BLOCK[1]; and string match -qr '^block:[0-9a-f-]{36}$' -- "$REX_BLOCK"
-    function __rex_ws_register_service_receiver
-        set -q __rex_ws_service_request; and return
-        set -q __rex_ws_record; or return
-        set -l requests (__rex_ws_state_dir)/service-requests
-        set -l path "$requests/$REX_BLOCK.$fish_pid"
-        set -l started_at (/bin/ps -o lstart= -p "$fish_pid" | string trim)
-        test -n "$started_at"; or return
-        command mkdir -p -m 700 -- "$requests" 2>/dev/null
-        and printf '%s\n' "$started_at" >"$path.ready"
-        and set -g __rex_ws_service_request "$path"
+# A workspace pane starts fish with REXWS_ variables, and an init command that
+# calls this. It waits for a reload to finish, applies the pane's history, and
+# hands off to the startup command or leaves it in __rex_ws_pane_startup.
+function __rex_ws_pane_start
+    set -q REXWS_PANE; or return 0
+    set -l history_key "$REXWS_HISTORY"
+    set -l wait "$REXWS_WAIT"
+    set -l startup "$REXWS_STARTUP"
+    set -l handoff "$REXWS_HANDOFF"
+    set -e REXWS_PANE REXWS_WAIT REXWS_STARTUP REXWS_HANDOFF REXWS_SHELL REXWS_ZDOTDIR
+    set -gx __rex_ws_seen_block "$REX_BLOCK"
+    if set -q REXWS_COMMANDS
+        set -gx REXWS_COMMANDS_BLOCK "$REX_BLOCK"
+    else
+        set -e REXWS_HISTORY
     end
 
-    function __rex_ws_receive_service --on-signal USR2
-        set -q __rex_ws_service_request; or return
-        set -l path "$__rex_ws_service_request.json"
-        test -f "$path"; or return
-        commandline --current-buffer >/dev/null 2>&1; or return
-        set -l buffer (commandline --current-buffer | string collect)
-        if test -n "$buffer"; or commandline --search-mode; or commandline --paging-mode
-            command rm -f -- "$path"
-            __rex_ws_report_pane_status error 'Resume skipped: clear the prompt and try again'
-            return
-        end
-        # Let the reader run the service so it is a foreground job and Ctrl+C works.
-        # The leading space keeps this internal command out of fish history.
-        commandline --replace ' __rex_ws_execute_service'
-        commandline --function execute
-    end
-
-    function __rex_ws_execute_service
-        set -q __rex_ws_service_request; or return 1
-        set -l path "$__rex_ws_service_request.json"
-        test -f "$path"; or return 1
-        set -l request (string collect <"$path")
-        command rm -f -- "$path"
-        set -l args (printf '%s' "$request" | command jq -j '.expires, "\u0000", (.history // ""), "\u0000", .cwd, "\u0000", ([.command] | tojson), "\u0000"' | string split0)
-        set -q args[4]; or return 1
-        test "$args[1]" -ge (command date +%s); or return 1
-        __rex_ws_sync
-        if test -n "$args[2]"; and test "$fish_history" != "$args[2]"
-            __rex_ws_service_error 'Resume skipped: workspace history is inactive'
-            return 1
-        end
-        set -l environment (printf '%s' "$request" | command jq -j '.environment | to_entries[] | .key, "\u0000", .value, "\u0000"' | string split0)
-        for index in (seq 1 2 (count $environment))
-            set -l name "$environment[$index]"
-            set -l value_index (math $index + 1)
-            set -l expected "$environment[$value_index]"
-            if string match -q '~/*' -- "$expected"
-                set expected "$HOME"(string sub -s 2 -- "$expected")
+    if test -n "$wait"; and test -n "$history_key"
+        # Replacement panes wait here until all of the new tabs exist.
+        set -l attempts 0
+        while true
+            if test -f "$wait"; and read -l active <"$wait"; and test "$active" = "$history_key"
+                break
             end
-            set -l actual $$name
-            if test (count $actual) -ne 1; or test "$actual" != "$expected"
-                __rex_ws_service_error "Resume skipped: $name does not match this workspace"
-                return 1
+            set attempts (math $attempts + 1)
+            if test "$attempts" -ge 350
+                echo "Workspace reload did not finish." >&2
+                exit 1
             end
+            command sleep 0.1
         end
-        set -l previous_cwd "$PWD"
-        if not builtin cd -- "$args[3]"
-            __rex_ws_service_error 'Resume skipped: workspace directory is unavailable'
-            return 1
-        end
-        set -g __rex_ws_poststart_block "$REX_BLOCK"
-        set -g __rex_ws_poststart_history "$args[2]"
-        set -g __rex_ws_poststart_commands "$args[4]"
-        __rex_ws_run_pane_commands
-        set -l exit_code $status
-        builtin cd -- "$previous_cwd"
-        return "$exit_code"
     end
+    if test -n "$history_key"
+        __rex_ws_history_apply "$history_key"
+        test "$fish_history" = "$history_key"; or exit 1
+    end
+    string match -qr '\S' -- "$startup"; or return 0
+    if test -n "$handoff"
+        # The pane commands run in the interactive fish that the startup starts.
+        set -l fish_path (status fish-path)
+        exec "$fish_path" -c "$startup"
+    end
+    set -g __rex_ws_pane_startup "$startup"
+end
 
-    function __rex_ws_service_error --argument-names message
-        printf '%s\n' "$message" >&2
-        __rex_ws_report_pane_status error "$message"
+function __rex_ws_pane_started --argument-names startup_status
+    if test "$startup_status" -ne 0
+        printf 'Workspace startup exited with status %s.\n' "$startup_status" >&2
+        __rex_ws_clear_pane_commands
+        return
     end
-
-    function __rex_ws_remove_service_request --on-event fish_exit
-        set -q __rex_ws_service_request; or return
-        command rm -f -- "$__rex_ws_service_request.ready" "$__rex_ws_service_request.json"
-    end
+    __rex_ws_run_pane_commands
 end
 
 function __rex_ws_on_prompt --on-event fish_prompt
@@ -286,13 +269,12 @@ function __rex_ws_on_prompt --on-event fish_prompt
     else
         __rex_ws_sync
     end
-    functions -q __rex_ws_register_service_receiver; and __rex_ws_register_service_receiver
 end
 
 # A startup command such as ./local hands off to a new fish shell. Give that
 # shell an init command so the pane command's exit code reaches its first prompt.
-if set -q __rex_ws_poststart_commands; and test "$__rex_ws_poststart_block" = "$REX_BLOCK"
-    and not set -q __rex_ws_poststart_initialized
+if set -q REXWS_COMMANDS; and test "$REXWS_COMMANDS_BLOCK" = "$REX_BLOCK"
+    and not set -q REXWS_PANE; and not set -q __rex_ws_poststart_initialized
     set -gx __rex_ws_poststart_initialized 1
     set -l fish_path (status fish-path)
     set -l fish_options

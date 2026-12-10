@@ -8,12 +8,24 @@ end
 M.state = xdg("XDG_STATE_HOME", "/.local/state") .. "/rex/workspaces"
 M.data = xdg("XDG_DATA_HOME", "/.local/share") .. "/fish"
 M.dir = xdg("XDG_CONFIG_HOME", "/.config") .. "/rex/workspaces"
+M.history = M.state .. "/history"
 M.rex_cli = nil
 M.fish = nil
+M.shell = "fish"
 M.resume_launcher = nil
+
+-- Workspace panes run one of these shells.
+M.shells = { fish = true, zsh = true, bash = true }
+local shell_candidates = {
+  fish = { "/opt/homebrew/bin/fish", "/usr/local/bin/fish", "/usr/bin/fish" },
+  zsh = { "/opt/homebrew/bin/zsh", "/usr/local/bin/zsh", "/bin/zsh", "/usr/bin/zsh" },
+  bash = { "/opt/homebrew/bin/bash", "/usr/local/bin/bash", "/bin/bash", "/usr/bin/bash" },
+}
+local shell_paths = {}
 
 local here = debug.getinfo(1, "S").source:gsub("^@", "")
 local watch_script = here:gsub("[^/]+$", "") .. "history_watch.lua"
+M.root = here:match("^(.*)/lua/workspaces/[^/]+$")
 
 local function expand(path)
   if path == "~" or path:sub(1, 2) == "~/" then return home .. path:sub(2) end
@@ -36,13 +48,47 @@ local function find(name, candidates)
   return path
 end
 
+-- The default shell is the plugin's shell option, or the login shell when it is
+-- one the plugin supports, or fish.
+local function default_shell(opts)
+  if opts.shell ~= nil then
+    assert(type(opts.shell) == "string" and M.shells[opts.shell],
+      'The workspaces shell option must be "fish", "zsh", or "bash"')
+    return opts.shell
+  end
+  local login = (os.getenv("SHELL") or ""):match("([^/]+)$")
+  return login and M.shells[login] and login or "fish"
+end
+
 function M.configure(opts)
   if opts.dir then M.dir = expand(opts.dir) end
-  M.fish = opts.fish and expand(opts.fish)
-    or find("fish", { "/opt/homebrew/bin/fish", "/usr/local/bin/fish", "/usr/bin/fish" })
+  M.shell = default_shell(opts)
+  shell_paths = {}
+  for name in pairs(M.shells) do
+    if opts[name] ~= nil then
+      assert(type(opts[name]) == "string", "The workspaces " .. name .. " option must be a path")
+      shell_paths[name] = expand(opts[name])
+    end
+  end
+  M.fish = M.shell_path("fish")
   M.rex_cli = opts.rex_cli and expand(opts.rex_cli)
     or find("rex", { "/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex" })
   if opts.resume_launcher then M.resume_launcher = expand(opts.resume_launcher) end
+end
+
+-- Finds a shell's executable once, from the plugin option, the usual install
+-- locations, or the login PATH.
+function M.shell_path(name)
+  assert(M.shells[name], "Unsupported shell: " .. tostring(name))
+  if shell_paths[name] == nil then shell_paths[name] = find(name, shell_candidates[name]) or false end
+  return shell_paths[name] or nil
+end
+
+-- The history file a zsh or bash pane uses for an isolated history key. Fish
+-- keeps its own files in its data directory, named by fish_history.
+function M.history_file(shell, key)
+  if shell == "fish" then return M.data .. "/" .. key .. "_history" end
+  return M.history .. "/" .. key .. "." .. shell .. "_history"
 end
 
 function M.exec(argv)
@@ -129,9 +175,11 @@ local function record_path(id)
 end
 
 -- The record says which workspace launched a session, whatever its history
--- mode. The fish hook reads its startup for new panes.
+-- mode. The shell hooks read its startup for new panes.
 function M.record_workspace(id, workspace, extra)
-  local record = { name = workspace.name, cwd = workspace.cwd, history_mode = workspace.history.mode }
+  local record = {
+    name = workspace.name, cwd = workspace.cwd, history_mode = workspace.history.mode, shell = workspace.shell,
+  }
   if workspace.startup_in_new_panes then
     record.startup = { cwd = workspace.cwd, command = workspace.startup, handoff = workspace.exit_with_startup == true }
   end
@@ -189,7 +237,7 @@ end
 local session_suffix = "([%da-f]+_[%da-f]+_[%da-f]+_[%da-f]+_[%da-f]+)"
 
 -- Paths are matched by session suffix: ws_ markers and records, and their
--- fish history files.
+-- fish, zsh, and bash history files.
 function M.cleanup(apply, destroyed)
   local candidates = {}
   local function add(path, suffix)
@@ -203,6 +251,10 @@ function M.cleanup(apply, destroyed)
   end
   for _, path in ipairs(list(M.data, "ws_*_history")) do
     local suffix, token = path:match(marker .. "_([%da-f]+)_history$")
+    if token and #token == 32 then add(path, suffix) end
+  end
+  for _, path in ipairs(list(M.history, "ws_*_history")) do
+    local suffix, token = path:match(marker .. "_([%da-f]+)%.[a-z]+_history$")
     if token and #token == 32 then add(path, suffix) end
   end
   if #candidates == 0 then return {} end

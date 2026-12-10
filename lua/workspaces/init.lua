@@ -5,45 +5,16 @@ local files = require("workspaces.files")
 local layout = require("workspaces.layout")
 local capture = require("workspaces.capture")
 local services = require("workspaces.services")
+local shells = require("workspaces.shells")
 local jobs = {}
 
-local function fish_quote(value)
-  return "'" .. value:gsub("[\\']", "\\%0") .. "'"
-end
-
-local function pane_command_init(key, commands)
-  if not commands or #commands == 0 then return nil end
-  local encoded, err = rex.json.encode(commands)
-  if not encoded then error(err, 0) end
-  return
-      'functions -q __rex_ws_run_pane_commands; or begin; echo "Update the Rex fish hook to run pane commands." >&2; exit 1; end; '
-      .. 'set -gx __rex_ws_poststart_block "$REX_BLOCK"; '
-      .. "set -gx __rex_ws_poststart_history " .. (key or "''") .. "; "
-      .. "set -gx __rex_ws_poststart_commands " .. fish_quote(encoded)
-end
-
+-- Each pane starts the workspace's shell with REXWS_ variables that its hook
+-- reads at startup: the history key, the reload marker to wait for, the
+-- startup command, and the pane's commands.
 local function workspace_windows(workspace, key, wait_for_marker)
   local first = true
   local pane_commands = workspace and workspace.pane_commands or {}
   local matched = {}
-  local init_prefix = 'set -gx __rex_ws_seen_block "$REX_BLOCK"; '
-  if key and wait_for_marker then
-    -- Replacement panes wait here until all of the new tabs exist.
-    init_prefix = init_prefix .. "set -l ws_marker " .. fish_quote(wait_for_marker) .. [[;
-      set -l attempts 0
-      while true
-        if test -f "$ws_marker"; and read -l active <"$ws_marker"; and test "$active" = ]] .. key .. [[;
-          break
-        end
-        set attempts (math $attempts + 1)
-        if test "$attempts" -ge 350
-          echo "Workspace reload did not finish." >&2
-          exit 1
-        end
-        command sleep 0.1
-      end
-    ]]
-  end
   local windows = layout.build(workspace, function(pane)
     assert(pane.cwd == nil or type(pane.cwd) == "string", "Workspace pane cwd must be a path")
     assert(pane.label == nil or type(pane.label) == "string", "Workspace pane label must be a string")
@@ -60,37 +31,22 @@ local function workspace_windows(workspace, key, wait_for_marker)
       matched[pane_label] = true
     end
     local startup = (first or commands) and workspace and workspace.startup
-    local has_startup = startup and startup:match("%S")
-    local init = init_prefix .. "functions -q __rex_ws_history_apply; or begin; "
-        .. 'echo "Approve the workspaces.rex fish hook in Plugins: Shell Hooks, then open a new pane." >&2; '
-        .. "sleep 10; exit 1; end"
-    if key then
-      init = init .. "; __rex_ws_history_apply " .. key .. '; test "$fish_history" = ' .. key .. "; or exit 1"
+    local env = { REXWS_HISTORY = key, REXWS_WAIT = key and wait_for_marker or nil }
+    if startup and startup:match("%S") then
+      env.REXWS_STARTUP = startup
+      if workspace.exit_with_startup then env.REXWS_HANDOFF = "1" end
     end
-    local arm = pane_command_init(key, commands)
-    if has_startup then
-      if workspace.exit_with_startup then
-        if arm then init = init .. "; " .. arm end
-        init = init .. "; exec " .. fish_quote(store.fish) .. " -c " .. fish_quote(startup)
-      elseif arm then
-        init = init .. "; if begin\n" .. startup .. "\nend; " .. arm
-            .. '; __rex_ws_run_pane_commands; else; printf "Workspace startup exited with status %s.\\n" $status >&2; end'
-      else
-        init = init .. "; " .. startup
-            .. '; or printf "Workspace startup exited with status %s.\\n" $status >&2'
-      end
-    elseif arm then
-      init = init .. "; " .. arm .. "; __rex_ws_run_pane_commands"
+    if commands and #commands > 0 then
+      env.REXWS_COMMANDS = tostring(#commands)
+      for i, command in ipairs(commands) do env["REXWS_COMMAND_" .. i] = command end
     end
+    local command, login
+    command, env, login = shells.pane(store, workspace.shell, env)
     first = false
     return rex.layout.block {
       flavor = "com.superlogical.terminal.shell",
       label = pane.label,
-      options = {
-        shell = "none",
-        cwd = cwd,
-        command = { store.fish, "--init-command", init },
-      },
+      options = { shell = "none", cwd = cwd, command = command, env = env, login = login },
     }
   end)
   for label in pairs(pane_commands) do
@@ -113,9 +69,11 @@ local function workspace_windows(workspace, key, wait_for_marker)
   return windows, active_index or 1
 end
 
-local function check_workspace_shell()
-  assert(store.fish, "Could not find fish. Set the plugin's fish option to its path.")
-  store.exec({ "/bin/test", "-x", store.fish })
+local function check_workspace_shell(workspace)
+  local shell = workspace.shell
+  local path = store.shell_path(shell)
+  assert(path, "Could not find " .. shell .. ". Set the plugin's " .. shell .. " option to its path.")
+  store.exec({ "/bin/test", "-x", path })
 end
 
 local function open_workspace_tab(id, spec, focus)
@@ -143,11 +101,11 @@ end
 local function start_history(id, workspace, fresh)
   if workspace.history.mode ~= "isolated" then return nil end
   local key = fresh and store.fresh_key(id) or store.start(id)
-  return key, capture.prepare_history(store, key, workspace.history)
+  return key, capture.prepare_history(store, key, workspace.history, workspace.shell)
 end
 
 local function create_workspace_session(ctx, workspace)
-  check_workspace_shell()
+  check_workspace_shell(workspace)
   store.watch()
   local session, err = rex.call("session.create", { label = workspace.title })
   if not session then error(err, 0) end
@@ -233,7 +191,8 @@ local function change_workspace(id, run)
   return result
 end
 
--- Options: dir (workspace files), fish, rex_cli, resume_launcher (for named
+-- Options: dir (workspace files), shell (the default shell: fish, zsh, or
+-- bash), fish, zsh, and bash (their paths), rex_cli, resume_launcher (for named
 -- resume jobs), and jobs (the resume job registry, keyed by name).
 function M.setup(opts)
   opts = opts or {}
@@ -340,32 +299,32 @@ function M.setup(opts)
   rex.action {
     name = "workspace_isolate_history",
     title = "Isolate Session History",
-    description = "Use isolated fish history in this session.",
+    description = "Use isolated shell history in this session.",
     category = "Workspace",
     run = function(ctx)
       change_workspace(ctx.session_id, function()
         store.watch()
         store.start(ctx.session_id)
       end)
-      return { message = "History is isolated. Fish panes switch at their next prompt." }
+      return { message = "History is isolated. Panes switch at their next prompt." }
     end,
   }
 
   rex.action {
     name = "workspace_share_history",
     title = "Use Shared History",
-    description = "Restore the panes' previous fish history in this session.",
+    description = "Restore the panes' previous shell history in this session.",
     category = "Workspace",
     run = function(ctx)
       change_workspace(ctx.session_id, function() store.stop(ctx.session_id) end)
-      return { message = "Fish panes restore their previous history at the next prompt." }
+      return { message = "Panes restore their previous history at the next prompt." }
     end,
   }
 
   rex.action {
     name = "reset_workspace_history",
     title = "Reset History from Workspace",
-    description = "Seed fresh fish history from the original workspace. Open tabs and panes keep running.",
+    description = "Seed fresh shell history from the original workspace. Open tabs and panes keep running.",
     category = "Workspace",
     run = function(ctx)
       local id = ctx.session_id
@@ -383,7 +342,7 @@ function M.setup(opts)
         return {
           workspace = workspace.name,
           commands = #workspace.history.seed,
-          message = "Fish panes switch to the workspace history at their next prompt.",
+          message = "Panes switch to the workspace history at their next prompt.",
         }
       end)
     end,
@@ -411,13 +370,13 @@ function M.setup(opts)
 
       return change_workspace(id, function()
         local previous = store.active(id)
-        check_workspace_shell()
+        check_workspace_shell(workspace)
         store.watch()
         -- Validate the layout before seeding, so a bad workspace leaves no history behind.
         local isolated = workspace.history.mode == "isolated"
         local key = isolated and store.fresh_key(id) or nil
         local specs, active_index = workspace_windows(workspace, key, store.marker(id))
-        local times = key and capture.prepare_history(store, key, workspace.history)
+        local times = key and capture.prepare_history(store, key, workspace.history, workspace.shell)
 
         local created = {}
         local ok, reload_err = pcall(function()
@@ -465,7 +424,7 @@ function M.setup(opts)
         local workspace = session_workspace(id)
         return {
           workspace = workspace.name,
-          services = services.resume(store, workspace, session_view(id), store.active(id), jobs),
+          services = services.resume(store, workspace, session_view(id), jobs),
         }
       end)
       if ctx.origin == "palette" or ctx.origin == "key" then

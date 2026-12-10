@@ -1,0 +1,37 @@
+# workspaces.rex starts bash panes with --rcfile set to this file. Load the
+# startup files a login bash reads, as Rex's own panes are login shells, then
+# ~/.bashrc if they didn't load the hook, since lazy.rex's bash loader usually
+# goes there. Then start the workspace pane once the hook in
+# shell/bash/rex-workspaces.bash has loaded.
+if [[ -r /etc/profile ]]; then
+    . /etc/profile
+fi
+for __rex_ws_profile in ~/.bash_profile ~/.bash_login ~/.profile; do
+    if [[ -r $__rex_ws_profile ]]; then
+        . "$__rex_ws_profile"
+        break
+    fi
+done
+unset __rex_ws_profile
+if ! declare -F __rex_ws_pane_start >/dev/null && [[ -r ~/.bashrc ]]; then
+    . ~/.bashrc
+fi
+
+if [[ -z ${REXWS_PANE-} ]]; then
+    :
+elif declare -F __rex_ws_pane_start >/dev/null; then
+    __rex_ws_pane_start
+    if [[ -n ${__rex_ws_pane_startup+x} ]]; then
+        __rex_ws_startup=$__rex_ws_pane_startup
+        unset __rex_ws_pane_startup
+        eval "$__rex_ws_startup"
+        __rex_ws_pane_started $?
+        unset __rex_ws_startup
+    else
+        __rex_ws_pane_started 0
+    fi
+else
+    echo 'Approve the workspaces.rex bash hook in Plugins: Shell Hooks, and load lazy.rex in ~/.bashrc, then open a new pane.' >&2
+    sleep 10
+    exit 1
+fi
