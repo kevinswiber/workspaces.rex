@@ -332,6 +332,27 @@ check("join writes a private file", function()
   assert(join.read(fake, "block:x") == nil)
 end)
 
+check("save history keeps the saved seed", function()
+  local entries = { { command = "new" }, { command = "b", subtitle = "From the workspace seed" }, { command = "old" } }
+  local items, commands = capture.history_items(entries, { "a", "b" })
+  -- Seed preselected; missing seed command added, checked.
+  assert(#items == 4 and commands[4] == "a")
+  assert(items[1].selected == nil and items[2].selected == true and items[3].selected == nil)
+  assert(items[4].selected == true and items[4].subtitle == "Saved in the workspace")
+  assert(items[2].subtitle == "From the workspace seed")
+  -- Nothing changed: the seed is kept, in seed order.
+  local same = capture.order_history(commands, { "2", "4" }, { "a", "b" })
+  assert(table.concat(same, ",") == "a,b", table.concat(same, ","))
+  -- Unchecking removes; new commands follow in list order.
+  local changed = capture.order_history(commands, { "3", "1", "2" }, { "a", "b" })
+  assert(table.concat(changed, ",") == "b,new,old", table.concat(changed, ","))
+  -- Duplicates collapse.
+  local dup = capture.order_history({ "x", "y", "x" }, { "3", "1", "2" }, { "y" })
+  assert(table.concat(dup, ",") == "y,x", table.concat(dup, ","))
+  assert(#capture.order_history(commands, {}, { "a" }) == 0)
+  assert(#select(1, capture.history_items({ { command = "q" } }, nil)) == 1)
+end)
+
 if stubbed then
   check("stub rex.exec", function()
     local ok = rex.exec({ "/bin/sh", "-c", 'printf "%s|" "$1"; echo oops >&2; exit 3', "sh", "it's a \"test\"" })

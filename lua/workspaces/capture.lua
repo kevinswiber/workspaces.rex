@@ -277,7 +277,54 @@ local function read_history(store, key, shell)
   return entries
 end
 
-function M.pick_history(store, id)
+-- Builds the picker's items from history entries ({ command, subtitle }, in
+-- display order) and the workspace's saved seed. Commands in the seed start
+-- selected. Seed commands missing from the entries are added at the end, selected.
+-- Returns the items, whose ids index into the returned commands.
+function M.history_items(entries, seed)
+  local saved, listed = {}, {}
+  for _, command in ipairs(seed or {}) do saved[command] = true end
+  local commands, items = {}, {}
+  local function add(command, subtitle)
+    commands[#commands + 1] = command
+    items[#items + 1] = {
+      id = tostring(#commands), title = command:gsub("\n", " ↵ "), subtitle = subtitle,
+      selected = saved[command] or nil,
+    }
+  end
+  for _, entry in ipairs(entries) do
+    listed[entry.command] = true
+    add(entry.command, entry.subtitle)
+  end
+  for _, command in ipairs(seed or {}) do
+    if not listed[command] then
+      listed[command] = true
+      add(command, "Saved in the workspace")
+    end
+  end
+  return items, commands
+end
+
+-- Turns the chosen ids into the new seed: checked seed commands in seed order,
+-- then other checked commands in the list's order. No duplicates.
+function M.order_history(commands, chosen, seed)
+  local checked = {}
+  for _, id in ipairs(chosen) do
+    checked[assert(commands[tonumber(id)], "Unknown history entry")] = true
+  end
+  local history, added = {}, {}
+  local function add(command)
+    if checked[command] and not added[command] then
+      added[command] = true
+      history[#history + 1] = command
+    end
+  end
+  for _, command in ipairs(seed or {}) do add(command) end
+  for _, command in ipairs(commands) do add(command) end
+  return history
+end
+
+function M.pick_history(store, id, seed)
   local key = store.active(id)
   if not key then error("Isolate this session's history before saving it.", 0) end
   local record = store.record(id) or {}
@@ -302,13 +349,11 @@ function M.pick_history(store, id)
     table.insert(groups[group], { command = command, subtitle = subtitle })
   end
   -- Commands from this session come first, then the seed, then inherited history.
-  local commands, items = {}, {}
+  local entries = {}
   for _, group in ipairs(groups) do
-    for _, entry in ipairs(group) do
-      commands[#commands + 1] = entry.command
-      items[#items + 1] = { id = tostring(#commands), title = entry.command:gsub("\n", " ↵ "), subtitle = entry.subtitle }
-    end
+    for _, entry in ipairs(group) do entries[#entries + 1] = entry end
   end
+  local items, commands = M.history_items(entries, seed)
   if #items == 0 then error("This session has no saved history yet.", 0) end
 
   local chosen = check_reply(rex.ui.pick {
@@ -316,14 +361,12 @@ function M.pick_history(store, id)
     placeholder = "Filter commands",
     items = items,
     multiple = true,
-    confirm = "Save Selected History",
+    confirm = "Save Checked Commands",
   })
-  if not chosen or #chosen == 0 then return nil end
-  local history = {}
-  for _, index in ipairs(chosen) do
-    history[#history + 1] = assert(commands[tonumber(index)], "Unknown history entry")
-  end
-  return history
+  if not chosen then return nil end
+  -- Unchecking every command of a saved seed empties it. With no seed, there is nothing to save.
+  if #chosen == 0 and #(seed or {}) == 0 then return nil end
+  return M.order_history(commands, chosen, seed)
 end
 
 return M

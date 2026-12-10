@@ -245,8 +245,6 @@ function M.setup(opts)
       local name, must_be_new = capture.name(store, files, ctx.session_id, args.workspace)
       if not name then return end
       local target = capture.target(store, files, name, must_be_new)
-      local history = capture.pick_history(store, ctx.session_id)
-      if not history then return end
       local saved = target.value.history
       if saved ~= nil and (type(saved) ~= "table" or saved[1] ~= nil) then
         error(name .. ' has an old history array. Change it to {"mode": "isolated", "seed": [...]} first.', 0)
@@ -255,7 +253,17 @@ function M.setup(opts)
       if saved.mode == "shared" then
         error(name .. ' uses shared history. Set history.mode to "isolated" before saving commands to it.', 0)
       end
-      saved.mode, saved.seed = "isolated", history
+      local seed = {}
+      if type(saved.seed) == "table" then
+        for _, command in ipairs(saved.seed) do
+          if type(command) == "string" then seed[#seed + 1] = command end
+        end
+      end
+      local history = capture.pick_history(store, ctx.session_id, seed)
+      if not history then return end
+      -- An empty Lua table would be written as {} rather than [], so drop an emptied seed.
+      saved.mode = "isolated"
+      saved.seed = #history > 0 and history or nil
       target.value.history = saved
       capture.write(store, target)
       return { workspace = name, commands = #history, path = target.path }

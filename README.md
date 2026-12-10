@@ -203,7 +203,7 @@ Every action is in the command palette under the **Workspace** category and runs
 | --- | --- | --- |
 | Open Workspace… | `open_workspace` | Opens a workspace as a new session. Takes `workspace=<name>` to skip the picker. |
 | Save Layout to Workspace… | `save_workspace_layout` | Writes the session's tabs and panes into a workspace file. |
-| Save History to Workspace… | `save_workspace_history` | Lists the 200 most recent commands in the session's isolated history. The ones you choose become the workspace's `seed`, and a workspace with no `history` becomes isolated. |
+| Save History to Workspace… | `save_workspace_history` | Lists the 200 most recent commands in the session's isolated history. The workspace's saved `seed` commands start checked, and the commands you leave checked become the new `seed`. Unchecking a saved command removes it. A workspace with no `history` becomes isolated. |
 | Join Workspace… | `workspace_join` | Uses a running workspace's history and startup in this pane, pressing Enter if the shell is idle. Works from any pane, including the quick terminal. Takes `workspace=<name>` to skip the picker. See [Joining a workspace](#joining-a-workspace). |
 | Leave Workspace | `workspace_leave` | Returns a joined pane to its own history, pressing Enter if the shell is idle. |
 | Show Workspace | `workspace_info` | Shows the session's workspace, its `history_mode`, and whether isolated history is active. |
@@ -215,7 +215,7 @@ Every action is in the command palette under the **Workspace** category and runs
 | Start Workspace History Cleanup Watcher | `workspace_ensure_history_watcher` | Starts the background watcher that deletes a closed session's files, if the session has any. |
 | Preview Workspace History Cleanup | `workspace_clean_history` | Lists files left behind by closed sessions and panes. Add `apply=true` to delete them. |
 
-**Save History to Workspace…** works with any of the three shells. Its list shows commands typed in the session first, then the seed, then inherited history, each labelled.
+**Save History to Workspace…** works with any of the three shells. Its list shows commands typed in the session first, then the seed, then inherited history, each labelled. A saved command that has fallen out of the 200 shown is added at the end, checked, as "Saved in the workspace". Saved commands keep their order and come first, then newly checked ones in list order.
 
 ## Shells
 
