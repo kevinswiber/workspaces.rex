@@ -180,7 +180,7 @@ local function record_path(id)
   return M.marker(id) .. ".json"
 end
 
--- The record says which workspace launched a session, whatever its history
+-- The record says which workspace opened a session, whatever its history
 -- mode. The shell hooks read its startup for new panes.
 function M.record_workspace(id, workspace, extra)
   local record = {

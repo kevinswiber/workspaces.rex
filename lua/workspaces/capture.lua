@@ -25,7 +25,7 @@ function M.name(store, files, id, requested)
   for _, workspace in ipairs(files.load(store)) do
     local item = { id = workspace.name, title = "Update " .. workspace.title }
     if workspace.name == original then
-      item.subtitle = "Workspace that launched this session"
+      item.subtitle = "Workspace that opened this session"
       table.insert(items, 1, item)
     else
       items[#items + 1] = item

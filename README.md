@@ -1,8 +1,8 @@
 # workspaces.rex
 
-A [Rex](https://www.superlogical.com/rex/docs) plugin that launches sessions from workspace files.
+A [Rex](https://www.superlogical.com/rex/docs) plugin that opens sessions from workspace files.
 
-A workspace is a JSON file that describes a Rex session: its tabs, splits, and floating panes, the shell they run, a working directory, a startup command, commands to run once in particular panes, services to restart after a server restart, and whether the session uses its own shell history. Run **Launch Workspace…** from the command palette and pick a file. The plugin opens a new session named after the workspace's `title`.
+A workspace is a JSON file that describes a Rex session: its tabs, splits, and floating panes, the shell they run, a working directory, a startup command, commands to run once in particular panes, services to restart after a server restart, and whether the session uses its own shell history. Run **Open Workspace…** from the command palette and pick a file. The plugin opens a new session named after the workspace's `title`.
 
 It works with fish, zsh, and bash panes. Per-pane behavior (history switching, startup, pane commands) comes from small shell hooks that ship with the plugin.
 
@@ -39,7 +39,7 @@ Create `~/.config/rex/workspaces/dev.json`:
 }
 ```
 
-Open the command palette, run **Launch Workspace…**, and choose `dev`. Or run `rex do launch_workspace workspace=dev --json`. The first pane runs `git status` in `~/src/my-project`.
+Open the command palette, run **Open Workspace…**, and choose `dev`. Or run `rex do open_workspace workspace=dev --json`. The first pane runs `git status` in `~/src/my-project`.
 
 A file with no `windows` opens one tab with one pane, so `{ "cwd": "~/src/my-project" }` is a valid workspace.
 
@@ -94,7 +94,7 @@ Pass these in `opts`.
 
 ## Workspace files
 
-A workspace's name is its file name without `.json`. If any file in the directory fails validation, **Launch Workspace…** stops and reports the file and the problem. Unknown top-level fields are ignored.
+A workspace's name is its file name without `.json`. If any file in the directory fails validation, **Open Workspace…** stops and reports the file and the problem. Unknown top-level fields are ignored.
 
 ### Field reference
 
@@ -105,9 +105,9 @@ A workspace's name is its file name without `.json`. If any file in the director
 | `shell` | `"fish"`, `"zsh"`, or `"bash"` | The plugin's `shell` option | Shell for this workspace's panes. The startup command, pane commands, resume commands, and seeded history are written in this shell's syntax. |
 | `startup` | string | none | Command run in the first pane, and in any pane listed in `pane_commands`. Runs from `cwd`. |
 | `exit_with_startup` | boolean | `false` | Run `startup` in place of the pane's shell (the shell is replaced with `exec`) instead of typing it into one. Requires `startup`. |
-| `startup_in_new_panes` | boolean | `false` | Also run `startup` in interactive tabs and splits opened after launch. Requires `startup`. |
-| `active_tab` | string or positive integer | The first tab | Tab to focus on launch and reload, by unique tab `label` or 1-based number. |
-| `windows` | array | One tab with one pane | Tabs. See below. Checked when the workspace launches. |
+| `startup_in_new_panes` | boolean | `false` | Also run `startup` in interactive tabs and splits opened after the workspace opens. Requires `startup`. |
+| `active_tab` | string or positive integer | The first tab | Tab to focus on open and reload, by unique tab `label` or 1-based number. |
+| `windows` | array | One tab with one pane | Tabs. See below. Checked when the workspace opens. |
 | `pane_commands` | object | none | Maps a unique pane `label` to an array of command strings run once in that pane after startup. The key `shell` matches a unique pane with no label. |
 | `resume_services` | array | none | Services that **Resume Workspace Services** restarts. See below. |
 | `history` | object | `{ "mode": "shared" }` | Shell history behavior. See [History](#history). |
@@ -149,7 +149,7 @@ Each `resume_services` entry:
 | --- | --- | --- | --- |
 | `mode` | `"shared"` or `"isolated"` | `"shared"` | `shared` uses your normal shell history and the hooks leave it alone. `isolated` gives the session's panes a history of their own, deleted when the session closes. |
 | `inherit` | boolean | `false` | Start the isolated history from a copy of your shared history, with the seed on top. Commands typed in the session stay in the copy. |
-| `seed` | array of strings | `[]` | Commands to put in the isolated history at launch. The first entry is what Up recalls first. |
+| `seed` | array of strings | `[]` | Commands to put in the isolated history when the workspace opens. The first entry is what Up recalls first. |
 
 - `seed`, `inherit`, and a `<name>.history.txt` file are only valid with `"isolated"`, so nothing a workspace seeds ends up in your shared history.
 - If `seed` is omitted, `<name>.history.txt` next to the workspace file can supply one command per nonblank line. Use the JSON array for multiline commands.
@@ -201,7 +201,7 @@ Every action is in the command palette under the **Workspace** category and runs
 
 | Palette title | `rex do` name | What it does |
 | --- | --- | --- |
-| Launch Workspace… | `launch_workspace` | Opens a workspace as a new session. Takes `workspace=<name>` to skip the picker. |
+| Open Workspace… | `open_workspace` | Opens a workspace as a new session. Takes `workspace=<name>` to skip the picker. |
 | Save Layout to Workspace… | `save_workspace_layout` | Writes the session's tabs and panes into a workspace file. |
 | Save History to Workspace… | `save_workspace_history` | Lists the 200 most recent commands in the session's isolated history. The ones you choose become the workspace's `seed`, and a workspace with no `history` becomes isolated. |
 | Join Workspace… | `workspace_join` | Uses a running workspace's history and startup in this pane, pressing Enter if the shell is idle. Works from any pane, including the quick terminal. Takes `workspace=<name>` to skip the picker. See [Joining a workspace](#joining-a-workspace). |
@@ -222,7 +222,7 @@ Every action is in the command palette under the **Workspace** category and runs
 - fish and zsh are the primary targets.
 - bash 5 works on a best-effort basis. It is tested less, and bash 3.2 (macOS's `/bin/bash`) splits multiline history entries. Set the plugin's `bash` option to a newer bash if you use bash workspaces.
 
-Set `shell` in a workspace file, or the plugin's `shell` option, to choose which one panes run. If the shell's executable can't be found, launching fails with a message naming the option to set.
+Set `shell` in a workspace file, or the plugin's `shell` option, to choose which one panes run. If the shell's executable can't be found, opening the workspace fails with a message naming the option to set.
 
 ## State and cleanup
 
@@ -233,7 +233,7 @@ A pane still using a closed session's isolated history, such as one that joined 
 ## Security and trust
 
 - **Workspace files run shell commands.** `startup`, `pane_commands`, and `resume_services` commands are run by your shell, or typed into it, with your permissions. Treat a workspace file like a shell script, and only use files you trust. Seeded history is not run, but a seeded command is one Up away from running.
-- **Hooks act only in Rex panes.** Each hook returns at once unless the shell is interactive and inside a Rex pane (`REX_BLOCK` is set). Even then it changes behavior only in a session launched from a workspace, or in a pane you joined to one with **Join Workspace…**. Shells outside Rex, and other Rex sessions, are left alone.
+- **Hooks act only in Rex panes.** Each hook returns at once unless the shell is interactive and inside a Rex pane (`REX_BLOCK` is set). Even then it changes behavior only in a session opened from a workspace, or in a pane you joined to one with **Join Workspace…**. Shells outside Rex, and other Rex sessions, are left alone.
 - **State is private.** Records, history markers, join files, and the `history/` and `joins/` subdirectories live under `${XDG_STATE_HOME:-~/.local/state}/rex/workspaces` with mode 700. The plugin and the zsh and bash hooks set that mode each time they use the directory. Isolated history files for zsh and bash, and join files, are mode 600. Isolated fish history is kept by fish in its own data directory, under fish's permissions.
 - **Service resume types text into a pane.** It only types when the pane's foreground process is the workspace's shell. It can't see text already typed at the prompt, so clear the prompt first.
 - **Join and Leave press Enter in the pane.** Rex only sends it when the pane's foreground process is fish, zsh, or bash. It can't see a half-typed command at the prompt, and the Enter would run it, so clear the prompt first.

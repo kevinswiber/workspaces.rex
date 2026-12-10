@@ -1,4 +1,4 @@
--- workspaces.rex: Rex sessions launched from workspace files (<dir>/<name>.json).
+-- workspaces.rex: Rex sessions opened from workspace files (<dir>/<name>.json).
 local M = {}
 local store = require("workspaces.history")
 local files = require("workspaces.files")
@@ -131,7 +131,7 @@ end
 
 local function session_workspace(id)
   local name = store.workspace_for_session(id)
-  if not name then error("This session was not launched from a workspace.", 0) end
+  if not name then error("This session was not opened from a workspace.", 0) end
   for _, workspace in ipairs(files.load(store)) do
     if workspace.name == name then return workspace end
   end
@@ -190,8 +190,8 @@ function M.setup(opts)
   store.configure(opts)
 
   rex.action {
-    name = "launch_workspace",
-    title = "Launch Workspace…",
+    name = "open_workspace",
+    title = "Open Workspace…",
     category = "Workspace",
     args = { workspace = "string?" },
     run = function(ctx, args)
@@ -207,7 +207,7 @@ function M.setup(opts)
             id = workspace.name, title = workspace.title, subtitle = workspace.startup, icon = "terminal",
           }
         end
-        local choice, reason, detail = rex.ui.pick { title = "Launch Workspace", items = items }
+        local choice, reason, detail = rex.ui.pick { title = "Open Workspace", items = items }
         if not choice then
           if reason == "cancelled" then return end
           error("Could not open the workspace picker: " .. (detail or reason or "no selection"), 0)
