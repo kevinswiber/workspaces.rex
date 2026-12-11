@@ -47,6 +47,11 @@ jobs:
           luajit tests/workspaces_spec.lua
           lua5.4 tests/workspaces_spec.lua
 
+      - name: Test the Rex API type generator under LuaJIT and Lua 5.4
+        run: |
+          luajit tests/rex_meta_spec.lua
+          lua5.4 tests/rex_meta_spec.lua
+
       - name: Syntax-check shell hooks and bootstrap files
         run: |
           fish -n shell/fish/conf.d/rex-workspaces.fish

@@ -1,0 +1,280 @@
+-- Tests for the stub generator (`tools/rex_meta.lua`): which server methods get a `rex.session`
+-- or `rex.client` declaration, how a JSON Schema becomes a lua-language-server type, and the
+-- generator's JSON decoder. The generator runs under standalone Lua only, and so do these.
+--
+--   luajit tests/rex_meta_spec.lua
+--   lua5.4 tests/rex_meta_spec.lua
+
+local script_path = debug.getinfo(1, "S").source:gsub("^@", "")
+local root_dir = script_path:match("^(.*)/tests/[^/]+$") or "."
+package.path = root_dir .. "/tools/?.lua;" .. package.path
+
+local Meta = require("rex_meta")
+
+local count, failures = 0, {}
+
+---@param name string
+---@param fn fun()
+local function test(name, fn)
+  count = count + 1
+  local ok, err = pcall(fn)
+  if not ok then
+    failures[#failures + 1] = name .. ": " .. tostring(err)
+  end
+end
+
+---@param name string
+---@param input? table
+---@param output? table
+---@return table
+local function method(name, input, output)
+  return { name = name, description = "Do " .. name .. ".", input_schema = input, output_schema = output }
+end
+
+---@param props table
+---@param required? string[]
+---@return table
+local function object(props, required)
+  return { type = "object", properties = props, required = required or {}, additionalProperties = false }
+end
+
+---@param text string
+---@param line string
+---@param label? string
+local function has(text, line, label)
+  assert(text:find(line, 1, true) ~= nil, (label or "missing") .. ": " .. line .. "\nin:\n" .. text)
+end
+
+---@param text string
+---@param line string
+---@param label? string
+local function lacks(text, line, label)
+  assert(text:find(line, 1, true) == nil, (label or "unexpected") .. ": " .. line)
+end
+
+test("a session method that takes session_id gets a helper; one that doesn't gets none", function()
+  local text = Meta.generate({
+    methods = {
+      method(
+        "session.view",
+        object({ session_id = { type = "string", description = "The session." } }, { "session_id" })
+      ),
+      method("session.list", object({ limit = { type = "integer" } })),
+      method("session.pairing.open", object({ session_id = { type = "string" } }, { "session_id" })),
+      method("server.status"),
+    },
+  }, { version = "rex 9.9.9" })
+  has(text, "---@meta")
+  has(text, "(rex 9.9.9)", "the version is named")
+  has(text, "---@class RexSession\nlocal RexSession = {}")
+  -- The helper fills in session_id, so the argument table and the field are optional.
+  has(text, "---@field session_id? string The session. Filled in when left out.")
+  has(
+    text,
+    "---Do session.view.\n---@param args? RexSessionViewArgs\n---@return table? result\n---@return string? error"
+  )
+  has(text, "function RexSession.view(args) end")
+  lacks(text, "RexSession.list", "session.list acts on no session")
+  lacks(text, "pairing", "only `session.<name>` methods")
+  lacks(text, "status", "other namespaces")
+end)
+
+test("every client method gets a helper, with client_id optional", function()
+  local text = Meta.generate({
+    methods = {
+      method(
+        "client.perform",
+        object({ client_id = { type = "string" }, action = { type = "string" } }, { "client_id", "action" })
+      ),
+      method("client.list"),
+    },
+  })
+  has(text, "---@class RexClient\nlocal RexClient = {}")
+  has(text, "---@field action string")
+  has(text, "---@field client_id? string Filled in when left out.")
+  -- `action` is still required, so the argument table is too.
+  has(text, "---@param args RexClientPerformArgs")
+  has(text, "function RexClient.perform(args) end")
+  has(
+    text,
+    "---@param args? table\n---@return table? result\n---@return string? error\nfunction RexClient.list(args) end"
+  )
+end)
+
+test("required fields come first; optional and nullable ones are marked", function()
+  local text = Meta.generate({
+    methods = {
+      method(
+        "session.new_split",
+        object({
+          session_id = { type = "string" },
+          zeta = { type = "string", description = "Last\n  by name." },
+          direction = { type = "string", enum = { "horizontal", "vertical" } },
+          ratio = { type = "number" },
+          anchor_id = { type = { "string", "null" } },
+          focus = { type = "boolean" },
+          count = { type = { "null", "integer" } },
+          options = { type = "object" },
+          env = { type = "object", additionalProperties = { type = "string" } },
+          ["odd-name"] = { type = "string" },
+        }, { "session_id", "zeta", "direction", "count" })
+      ),
+    },
+  })
+  has(
+    text,
+    table.concat({
+      "---@class RexSessionNewSplitArgs",
+      "---@field count? integer",
+      '---@field direction "horizontal"|"vertical"',
+      "---@field session_id? string Filled in when left out.",
+      "---@field zeta string Last by name.",
+      "---@field anchor_id? string",
+      "---@field env? table<string, string>",
+      "---@field focus? boolean",
+      '---@field ["odd-name"]? string',
+      "---@field options? table",
+      "---@field ratio? number",
+    }, "\n")
+  )
+  has(text, "---@param args RexSessionNewSplitArgs")
+end)
+
+test("arrays, nested objects, anyOf, and references become named classes", function()
+  local node = {
+    type = { "object", "null" },
+    ["$anchor"] = "layout-node",
+    description = "A tree.",
+    properties = {
+      block_id = { type = "string" },
+      split = object(
+        { before = { ["$ref"] = "#layout-node" }, after = { ["$ref"] = "#layout-node" } },
+        { "before", "after" }
+      ),
+    },
+  }
+  local text = Meta.generate({
+    methods = {
+      method(
+        "session.view",
+        object({
+          session_id = { type = "string" },
+          bounds = {
+            anyOf = {
+              { type = "array", items = { type = "number" } },
+              object({ x = { type = "number" } }, { "x" }),
+            },
+          },
+        }, { "session_id" }),
+        object({
+          windows = {
+            type = "array",
+            items = object({ window_id = { type = "string" }, layout = node }, { "window_id" }),
+          },
+          split_ids = { type = { "null", "array" }, items = { type = { "string", "null" } } },
+          anything = {},
+        }, { "windows" })
+      ),
+    },
+  })
+  has(text, "---@field bounds? number[]|RexSessionViewArgsBoundsOption2")
+  has(text, "---@class RexSessionViewArgsBoundsOption2\n---@field x number")
+  has(
+    text,
+    "---@class RexSessionViewResult\n---@field windows RexSessionViewResultWindowsItem[]\n---@field anything? any"
+  )
+  has(text, "---@field split_ids? (string?)[]")
+  has(text, "---@field layout? RexSessionViewResultWindowsItemLayout A tree.")
+  -- A reference names the class of the object that carries the anchor.
+  has(
+    text,
+    "---@class RexSessionViewResultWindowsItemLayoutSplit\n"
+      .. "---@field after RexSessionViewResultWindowsItemLayout\n"
+      .. "---@field before RexSessionViewResultWindowsItemLayout"
+  )
+  has(text, "---@return RexSessionViewResult? result")
+  -- A class is declared before the classes of its own fields.
+  local parent = text:find("---@class RexSessionViewResult\n", 1, true)
+  local child = text:find("---@class RexSessionViewResultWindowsItem\n", 1, true)
+  assert(parent and child and parent < child, "parent class first")
+end)
+
+test("the output doesn't depend on the order the server lists methods in", function()
+  local a = method("session.attach", object({ session_id = { type = "string" } }, { "session_id" }))
+  local b = method("session.view", object({ session_id = { type = "string" } }, { "session_id" }))
+  local c = method("client.key", object({ key = { type = "string" } }, { "key" }))
+  local one = Meta.generate({ methods = { a, b, c } })
+  assert(Meta.generate({ methods = { c, b, a } }) == one, "same text in either order")
+  assert(one:find("RexSession.attach", 1, true) < one:find("RexSession.view", 1, true), "sorted by name")
+  assert(one:sub(-1) == "\n", "ends with a newline")
+  lacks(one, " \n", "no trailing spaces")
+end)
+
+test("the committed meta/rex_methods.lua is generated output that loads", function()
+  local path = root_dir .. "/meta/rex_methods.lua"
+  local file = assert(io.open(path, "r"), "meta/rex_methods.lua exists")
+  local text = file:read("*a")
+  file:close()
+  has(text, "-- Generated by tools/rex_meta.lua from `rex api list --json`")
+  has(text, "function RexSession.view(args) end")
+  has(text, "function RexClient.perform(args) end")
+  assert(loadfile(path))
+end)
+
+test("the decoder reads objects, arrays, strings, numbers, and literals", function()
+  local doc = assert(Meta.json_decode([[
+    { "methods": [ { "name": "session.view", "required": [], "input_schema": {} } ],
+      "n": [0, -12, 3.5, 1e3, 2E-2], "t": true, "f": false, "nested": {"a": {"b": ["c"]}} }
+  ]]))
+  assert(doc.methods[1].name == "session.view")
+  assert(type(doc.methods[1].required) == "table" and next(doc.methods[1].required) == nil)
+  assert(next(doc.methods[1].input_schema) == nil)
+  assert(doc.n[1] == 0 and doc.n[2] == -12 and doc.n[3] == 3.5 and doc.n[4] == 1000 and doc.n[5] == 0.02)
+  assert(doc.t == true and doc.f == false)
+  assert(doc.nested.a.b[1] == "c")
+  assert(Meta.json_decode('"just a string"') == "just a string")
+  assert(Meta.json_decode(" 7 ") == 7)
+end)
+
+test("the decoder reads string escapes as UTF-8", function()
+  assert(Meta.json_decode([["a\"b\\c\/d\n\t\r\b\f"]]) == 'a"b\\c/d\n\t\r\b\f')
+  assert(Meta.json_decode([["Aé€"]]) == "A\195\169\226\130\172")
+  -- A surrogate pair is one code point (U+1F600).
+  assert(Meta.json_decode([["😀"]]) == "\240\159\152\128")
+  assert(Meta.json_decode('"caf\195\169"') == "caf\195\169", "UTF-8 passes through")
+end)
+
+test("the decoder leaves out null members and items", function()
+  local doc = assert(Meta.json_decode('{"a": null, "b": [1, null, 2], "c": "null"}'))
+  assert(doc.a == nil and doc.c == "null")
+  assert(#doc.b == 2 and doc.b[1] == 1 and doc.b[2] == 2)
+  local value, err = Meta.json_decode("null")
+  assert(value == nil and err == nil)
+end)
+
+test("the decoder reports text that is not JSON", function()
+  for _, text in ipairs({
+    "",
+    '{"x":',
+    '{"x" 1}',
+    "{x: 1}",
+    "[1 2]",
+    "[1,]",
+    "{} x",
+    '"abc',
+    "tru",
+    "0x10",
+    '"\\q"',
+    '"\\u12"',
+    '"\\ud83d"',
+  }) do
+    local value, err = Meta.json_decode(text)
+    assert(value == nil and type(err) == "string" and err:find(" at byte %d+$"), "accepted: " .. text)
+  end
+end)
+
+if #failures > 0 then
+  io.stderr:write(#failures .. " of " .. count .. " failed:\n" .. table.concat(failures, "\n") .. "\n")
+  os.exit(1)
+end
+io.stderr:write("PASS stub generator tests: " .. count .. " passed (" .. _VERSION .. ")\n")
