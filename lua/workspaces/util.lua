@@ -12,8 +12,12 @@ function M.split_nul(text)
   while start <= #text do
     local stop = text:find("\0", start, true)
     local piece = text:sub(start, (stop or #text + 1) - 1)
-    if piece ~= "" then parts[#parts + 1] = piece end
-    if not stop then break end
+    if piece ~= "" then
+      parts[#parts + 1] = piece
+    end
+    if not stop then
+      break
+    end
     start = stop + 1
   end
   return parts

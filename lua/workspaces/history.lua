@@ -28,7 +28,9 @@ local watch_script = here:gsub("[^/]+$", "") .. "history_watch.lua"
 M.root = here:match("^(.*)/lua/workspaces/[^/]+$")
 
 local function expand(path)
-  if path == "~" or path:sub(1, 2) == "~/" then return home .. path:sub(2) end
+  if path == "~" or path:sub(1, 2) == "~/" then
+    return home .. path:sub(2)
+  end
   return path
 end
 
@@ -41,7 +43,9 @@ end
 -- Finds a program from a list of usual install locations, then the login PATH.
 local function find(name, candidates)
   for _, path in ipairs(candidates) do
-    if executable(path) then return path end
+    if executable(path) then
+      return path
+    end
   end
   local result = rex.exec({ "/bin/sh", "-lc", 'command -v "$1"', "sh", name }, { timeout = 5 })
   local path = result and result.ok and result.stdout:match("^(/[^\n]+)")
@@ -52,8 +56,10 @@ end
 -- one the plugin supports, or fish.
 local function default_shell(opts)
   if opts.shell ~= nil then
-    assert(type(opts.shell) == "string" and M.shells[opts.shell],
-      'The workspaces shell option must be "fish", "zsh", or "bash"')
+    assert(
+      type(opts.shell) == "string" and M.shells[opts.shell],
+      'The workspaces shell option must be "fish", "zsh", or "bash"'
+    )
     return opts.shell
   end
   local login = (os.getenv("SHELL") or ""):match("([^/]+)$")
@@ -61,7 +67,9 @@ local function default_shell(opts)
 end
 
 function M.configure(opts)
-  if opts.dir then M.dir = expand(opts.dir) end
+  if opts.dir then
+    M.dir = expand(opts.dir)
+  end
   M.shell = default_shell(opts)
   shell_paths = {}
   for name in pairs(M.shells) do
@@ -79,14 +87,18 @@ end
 -- locations, or the login PATH.
 function M.shell_path(name)
   assert(M.shells[name], "Unsupported shell: " .. tostring(name))
-  if shell_paths[name] == nil then shell_paths[name] = find(name, shell_candidates[name]) or false end
+  if shell_paths[name] == nil then
+    shell_paths[name] = find(name, shell_candidates[name]) or false
+  end
   return shell_paths[name] or nil
 end
 
 -- The history file a zsh or bash pane uses for an isolated history key. Fish
 -- keeps its own files in its data directory, named by fish_history.
 function M.history_file(shell, key)
-  if shell == "fish" then return M.data .. "/" .. key .. "_history" end
+  if shell == "fish" then
+    return M.data .. "/" .. key .. "_history"
+  end
   return M.history .. "/" .. key .. "." .. shell .. "_history"
 end
 
@@ -118,7 +130,9 @@ end
 
 function M.active(id)
   local file = io.open(M.marker(id), "r")
-  if not file then return nil end
+  if not file then
+    return nil
+  end
   local key = file:read("*l")
   file:close()
   local prefix = M.session_key(id) .. "_"
@@ -146,7 +160,9 @@ end
 
 function M.start(id)
   local active = M.active(id)
-  if active then return active end
+  if active then
+    return active
+  end
   M.private_dir(M.state)
   local key = M.fresh_key(id)
   local pending = pending_history(id, key)
@@ -154,14 +170,18 @@ function M.start(id)
   -- concurrent activation. Repeated Start actions share the same history.
   local linked = rex.exec({ "/bin/ln", pending, M.marker(id) })
   M.exec({ "/bin/rm", "-f", pending })
-  if linked and linked.ok then return key end
+  if linked and linked.ok then
+    return key
+  end
   return assert(M.active(id), "Could not publish the workspace history marker")
 end
 
 function M.replace_history(id, expected, key)
   assert(M.active(id) == expected, "Workspace history changed while the action was running. Try again.")
   if key == nil then
-    if expected ~= nil then assert(os.remove(M.marker(id))) end
+    if expected ~= nil then
+      assert(os.remove(M.marker(id)))
+    end
     return
   end
   local pending = pending_history(id, key)
@@ -184,14 +204,21 @@ end
 -- mode. The shell hooks read its startup for new panes.
 function M.record_workspace(id, workspace, extra)
   local record = {
-    name = workspace.name, cwd = workspace.cwd, history_mode = workspace.history.mode, shell = workspace.shell,
+    name = workspace.name,
+    cwd = workspace.cwd,
+    history_mode = workspace.history.mode,
+    shell = workspace.shell,
   }
   if workspace.startup_in_new_panes then
     record.startup = { cwd = workspace.cwd, command = workspace.startup, handoff = workspace.exit_with_startup == true }
   end
-  for key, value in pairs(extra or {}) do record[key] = value end
+  for key, value in pairs(extra or {}) do
+    record[key] = value
+  end
   local encoded, err = rex.json.encode(record)
-  if not encoded then error(err, 0) end
+  if not encoded then
+    error(err, 0)
+  end
   local path = record_path(id)
   local file = assert(io.open(path .. ".tmp", "w"))
   assert(file:write(encoded))
@@ -201,11 +228,15 @@ end
 
 function M.record(id)
   local file = io.open(record_path(id), "r")
-  if not file then return nil end
+  if not file then
+    return nil
+  end
   local content = file:read("*a")
   file:close()
   local record = content and rex.json.decode(content)
-  if type(record) == "table" and type(record.name) == "string" then return record end
+  if type(record) == "table" and type(record.name) == "string" then
+    return record
+  end
   error("Invalid workspace record for " .. id, 0)
 end
 
@@ -222,16 +253,28 @@ end
 function M.watch()
   M.private_dir(M.state)
   local handle, err = rex.exec.start({
-    "/usr/bin/lockf", "-ks", "-t", "0", M.state .. "/watcher.lock",
-    M.rex_cli, "--autostart=false", "do", watch_script, "--all",
+    "/usr/bin/lockf",
+    "-ks",
+    "-t",
+    "0",
+    M.state .. "/watcher.lock",
+    M.rex_cli,
+    "--autostart=false",
+    "do",
+    watch_script,
+    "--all",
   }, { detach = true, stdout = false, stderr = false })
-  if not handle then error(err, 0) end
+  if not handle then
+    error(err, 0)
+  end
 end
 
 local function list(dir, pattern)
   -- find on a missing directory fails, so check it first.
   local result = rex.exec({ "/bin/test", "-d", dir })
-  if not result or not result.ok then return {} end
+  if not result or not result.ok then
+    return {}
+  end
   local paths = {}
   for path in M.exec({ "/usr/bin/find", dir, "-maxdepth", "1", "-type", "f", "-name", pattern }):gmatch("[^\n]+") do
     paths[#paths + 1] = path
@@ -257,11 +300,15 @@ function M.cleanup(apply, destroyed)
   end
   for _, path in ipairs(list(M.data, "ws_*_history")) do
     local suffix, token = path:match(marker .. "_([%da-f]+)_history$")
-    if token and #token == 32 then add(path, suffix) end
+    if token and #token == 32 then
+      add(path, suffix)
+    end
   end
   for _, path in ipairs(list(M.history, "ws_*_history")) do
     local suffix, token = path:match(marker .. "_([%da-f]+)%.[a-z]+_history$")
-    if token and #token == 32 then add(path, suffix) end
+    if token and #token == 32 then
+      add(path, suffix)
+    end
   end
   -- Join files name the session a pane joined. A manual cleanup also removes
   -- those whose pane is gone, and ones that aren't valid.
@@ -270,32 +317,48 @@ function M.cleanup(apply, destroyed)
     local name = path:match("/([^/]+)$")
     local file = io.open(path, "r")
     local key = file and join.parse(file:read("*a") or "")
-    if file then file:close() end
+    if file then
+      file:close()
+    end
     if name:match("%.tmp$") or not key then
-      if not destroyed then candidates[#candidates + 1] = { path = path, stale = true } end
+      if not destroyed then
+        candidates[#candidates + 1] = { path = path, stale = true }
+      end
     elseif not destroyed or key == destroyed then
       candidates[#candidates + 1] = { path = path, suffix = key:sub(4), block = name }
       joins = true
     end
   end
-  if #candidates == 0 then return {} end
+  if #candidates == 0 then
+    return {}
+  end
   -- Take the session snapshot after collecting files. A just-created session
   -- may publish a marker while cleanup is collecting the candidates.
   local result, err = rex.call("session.list")
-  if not result then error(err, 0) end
+  if not result then
+    error(err, 0)
+  end
   local live = {}
   for _, session in ipairs(result.sessions or {}) do
     local key = M.session_key(session.session_id)
-    if key then live[key:sub(4)] = true end
+    if key then
+      live[key:sub(4)] = true
+    end
   end
 
   local blocks = joins and not destroyed and join.live_blocks(result.sessions or {})
 
   local paths = {}
   for _, candidate in ipairs(candidates) do
-    if candidate.stale or not live[candidate.suffix] or (candidate.block and blocks and not blocks[candidate.block]) then
+    if
+      candidate.stale
+      or not live[candidate.suffix]
+      or (candidate.block and blocks and not blocks[candidate.block])
+    then
       paths[#paths + 1] = candidate.path
-      if apply then M.exec({ "/bin/rm", "-f", candidate.path }) end
+      if apply then
+        M.exec({ "/bin/rm", "-f", candidate.path })
+      end
     end
   end
   return paths

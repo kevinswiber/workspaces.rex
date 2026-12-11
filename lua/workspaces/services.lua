@@ -5,30 +5,44 @@ local terminal = "com.superlogical.terminal"
 local shell = terminal .. ".shell"
 
 function M.validate(services, path)
-  if services == nil then return end
+  if services == nil then
+    return
+  end
   local function check(condition, message)
-    if not condition then error(path .. ": " .. message, 0) end
+    if not condition then
+      error(path .. ": " .. message, 0)
+    end
   end
   check(type(services) == "table" and #services > 0, "resume_services must be a nonempty array")
   local labels, ports = {}, {}
   for index, service in pairs(services) do
-    check(type(index) == "number" and index >= 1 and index <= #services and type(service) == "table",
-      "resume_services entries must be objects")
+    check(
+      type(index) == "number" and index >= 1 and index <= #services and type(service) == "table",
+      "resume_services entries must be objects"
+    )
     check(type(service.pane) == "string" and service.pane:match("%S"), "resume_services requires a pane label")
     check(service.job == nil, "resume_services no longer supports job. Use command.")
-    check(type(service.command) == "string" and service.command:match("%S") and not util.has_nul(service.command),
-      "resume_services requires a command")
-    check(type(service.port) == "number" and service.port % 1 == 0 and service.port >= 1 and service.port <= 65535,
-      "resume_services requires a TCP port")
-    check(type(service.process) == "string" and service.process:match("^[%w_.-]+$"),
-      "resume_services requires the expected listener's executable name")
+    check(
+      type(service.command) == "string" and service.command:match("%S") and not util.has_nul(service.command),
+      "resume_services requires a command"
+    )
+    check(
+      type(service.port) == "number" and service.port % 1 == 0 and service.port >= 1 and service.port <= 65535,
+      "resume_services requires a TCP port"
+    )
+    check(
+      type(service.process) == "string" and service.process:match("^[%w_.-]+$"),
+      "resume_services requires the expected listener's executable name"
+    )
     check(not labels[service.pane] and not ports[service.port], "resume_services pane labels and ports must be unique")
     labels[service.pane], ports[service.port] = true, true
     if service.environment ~= nil then
       check(type(service.environment) == "table", "resume_services environment must be an object")
       for name, value in pairs(service.environment) do
-        check(type(name) == "string" and name:match("^[%a_][%w_]*$")
-          and type(value) == "string" and not util.has_nul(value), "resume_services environment must map names to strings")
+        check(
+          type(name) == "string" and name:match("^[%a_][%w_]*$") and type(value) == "string" and not util.has_nul(value),
+          "resume_services environment must map names to strings"
+        )
       end
     end
   end
@@ -50,24 +64,38 @@ end
 
 local function listeners(port)
   local result, err = rex.exec({
-    "/usr/sbin/lsof", "-nP", "-iTCP:" .. port, "-sTCP:LISTEN", "-Fpc",
+    "/usr/sbin/lsof",
+    "-nP",
+    "-iTCP:" .. port,
+    "-sTCP:LISTEN",
+    "-Fpc",
   }, { timeout = 3 })
-  if not result then return nil, err end
+  if not result then
+    return nil, err
+  end
   if not result.ok and (result.code ~= 1 or result.stderr ~= "") then
     return nil, "Could not check port " .. port
   end
   local pid, owners = nil, {}
   for line in result.stdout:gmatch("[^\n]+") do
-    if line:sub(1, 1) == "p" then pid = tonumber(line:sub(2)) end
-    if pid and line:sub(1, 1) == "c" then owners[pid] = line:sub(2) end
+    if line:sub(1, 1) == "p" then
+      pid = tonumber(line:sub(2))
+    end
+    if pid and line:sub(1, 1) == "c" then
+      owners[pid] = line:sub(2)
+    end
   end
   return owners
 end
 
 local function check_listener(block, service)
   local owners = listeners(service.port)
-  if not owners then return "Could not check port " .. service.port end
-  if not next(owners) then return end
+  if not owners then
+    return "Could not check port " .. service.port
+  end
+  if not next(owners) then
+    return
+  end
   local owned = {}
   local ports = rex.block.call(terminal, "ports", { block_id = block })
   for _, listener in ipairs(ports and ports.ports or {}) do
@@ -81,11 +109,15 @@ local function check_listener(block, service)
   local foreground = process and process.foreground and process.foreground.pid
   if foreground then
     local pids = { tostring(foreground) }
-    for pid in pairs(owners) do pids[#pids + 1] = tostring(pid) end
+    for pid in pairs(owners) do
+      pids[#pids + 1] = tostring(pid)
+    end
     local result = rex.exec({ "/bin/ps", "-o", "pid=,pgid=", "-p", table.concat(pids, ",") }, { timeout = 1 })
     local groups = {}
     if result and result.ok then
-      for pid, group in result.stdout:gmatch("(%d+)%s+(%d+)") do groups[tonumber(pid)] = group end
+      for pid, group in result.stdout:gmatch("(%d+)%s+(%d+)") do
+        groups[tonumber(pid)] = group
+      end
     end
     local foreground_group = groups[foreground]
     for pid in pairs(owners) do
@@ -100,7 +132,9 @@ local function check_listener(block, service)
       conflicts[#conflicts + 1] = ("%s (PID %d)"):format(name, pid)
     end
   end
-  if #conflicts == 0 then return "Already running on port " .. service.port end
+  if #conflicts == 0 then
+    return "Already running on port " .. service.port
+  end
   table.sort(conflicts)
   return ("Port %d is in use by %s"):format(service.port, table.concat(conflicts, ", "))
 end
@@ -110,25 +144,34 @@ end
 -- is appended to it.
 local function request(block, service, workspace, command)
   local listener = check_listener(block, service)
-  if listener then return listener end
+  if listener then
+    return listener
+  end
 
   local process = rex.block.call(terminal, "process", { block_id = block })
-  if shells.foreground_shell(process) ~= workspace.shell then return "Pane is busy or is not running " .. workspace.shell end
+  if shells.foreground_shell(process) ~= workspace.shell then
+    return "Pane is busy or is not running " .. workspace.shell
+  end
   local text = shells.resume_text(workspace.shell, workspace.cwd, service.environment, command)
   -- A typed space before the paste keeps the command out of fish history, and
   -- out of zsh and bash history with hist_ignore_space or HISTCONTROL=ignorespace.
   -- Fish trims leading space from a paste into an empty command line.
   local sent, err = rex.block.call(terminal, "input", {
-    block_id = block, parts = { { text = " " }, { paste = text }, { key = "enter" } },
+    block_id = block,
+    parts = { { text = " " }, { paste = text }, { key = "enter" } },
   })
-  if not sent then return "Could not send the command: " .. tostring(err) end
+  if not sent then
+    return "Could not send the command: " .. tostring(err)
+  end
   return "Resume command sent"
 end
 
 function M.resume(workspace, view)
   assert(workspace.resume_services, "This workspace has no services configured for resume.")
   local server, err = rex.call("server.status")
-  if not server then error(err, 0) end
+  if not server then
+    error(err, 0)
+  end
   local panes = panes_by_label(view, server.host_id)
   local results = {}
   for _, service in ipairs(workspace.resume_services) do

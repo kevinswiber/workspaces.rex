@@ -28,9 +28,13 @@ end
 
 local function load(entries)
   run({ "/bin/sh", "-c", 'rm -f "$1"/*', "sh", dir })
-  for name, text in pairs(entries) do write(name, text) end
+  for name, text in pairs(entries) do
+    write(name, text)
+  end
   local ok, result = pcall(files.load, store)
-  if ok then return result[1] end
+  if ok then
+    return result[1]
+  end
   return nil, tostring(result)
 end
 
@@ -38,7 +42,7 @@ local failures, count = {}, 0
 local function expect_error(label, entries, message)
   count = count + 1
   local workspace, err = load(entries)
-  if workspace or not err:find(message, 1, true) then
+  if workspace or not err or not err:find(message, 1, true) then
     failures[#failures + 1] = label .. ": expected error containing " .. message .. ", got " .. tostring(err)
   end
 end
@@ -67,19 +71,37 @@ expect("sidecar seeds isolated history", {
   assert(#w.history.seed == 2 and w.history.seed[2] == "two")
 end)
 expect_error("old history array", { ["a.json"] = '{"cwd": "~", "history": ["one"]}' }, "history is now an object")
-expect_error("seed with shared", { ["a.json"] = '{"cwd": "~", "history": {"seed": ["one"]}}' },
-  'history.seed requires "mode": "isolated"')
-expect_error("inherit with shared", { ["a.json"] = '{"cwd": "~", "history": {"mode": "shared", "inherit": true}}' },
-  'history.inherit requires "mode": "isolated"')
-expect_error("sidecar with shared", { ["a.json"] = '{"cwd": "~"}', ["a.history.txt"] = "one\n" },
-  'a.history.txt requires "mode": "isolated"')
-expect_error("unknown mode", { ["a.json"] = '{"cwd": "~", "history": {"mode": "isolatd"}}' },
-  'history.mode must be "shared" or "isolated"')
-expect_error("unknown history field", { ["a.json"] = '{"cwd": "~", "history": {"mod": "isolated"}}' },
-  "history has an unknown field: mod")
+expect_error(
+  "seed with shared",
+  { ["a.json"] = '{"cwd": "~", "history": {"seed": ["one"]}}' },
+  'history.seed requires "mode": "isolated"'
+)
+expect_error(
+  "inherit with shared",
+  { ["a.json"] = '{"cwd": "~", "history": {"mode": "shared", "inherit": true}}' },
+  'history.inherit requires "mode": "isolated"'
+)
+expect_error(
+  "sidecar with shared",
+  { ["a.json"] = '{"cwd": "~"}', ["a.history.txt"] = "one\n" },
+  'a.history.txt requires "mode": "isolated"'
+)
+expect_error(
+  "unknown mode",
+  { ["a.json"] = '{"cwd": "~", "history": {"mode": "isolatd"}}' },
+  'history.mode must be "shared" or "isolated"'
+)
+expect_error(
+  "unknown history field",
+  { ["a.json"] = '{"cwd": "~", "history": {"mod": "isolated"}}' },
+  "history has an unknown field: mod"
+)
 expect_error("relative cwd", { ["a.json"] = '{"cwd": "src"}' }, "cwd must be an absolute path")
-expect_error("startup_in_new_panes without startup", { ["a.json"] = '{"startup_in_new_panes": true}' },
-  "startup_in_new_panes requires a startup command")
+expect_error(
+  "startup_in_new_panes without startup",
+  { ["a.json"] = '{"startup_in_new_panes": true}' },
+  "startup_in_new_panes requires a startup command"
+)
 
 expect("shell defaults to the plugin's shell", { ["a.json"] = '{"cwd": "~"}' }, function(w)
   assert(w.shell == "fish")
@@ -90,10 +112,16 @@ end)
 expect("bash is a workspace shell", { ["a.json"] = '{"cwd": "~", "shell": "bash"}' }, function(w)
   assert(w.shell == "bash")
 end)
-expect_error("unknown shell", { ["a.json"] = '{"cwd": "~", "shell": "tcsh"}' },
-  'shell must be "fish", "zsh", or "bash"')
-expect_error("shell must be a string", { ["a.json"] = '{"cwd": "~", "shell": true}' },
-  'shell must be "fish", "zsh", or "bash"')
+expect_error(
+  "unknown shell",
+  { ["a.json"] = '{"cwd": "~", "shell": "tcsh"}' },
+  'shell must be "fish", "zsh", or "bash"'
+)
+expect_error(
+  "shell must be a string",
+  { ["a.json"] = '{"cwd": "~", "shell": true}' },
+  'shell must be "fish", "zsh", or "bash"'
+)
 store.shell = "bash"
 expect("plugin shell is the default", { ["a.json"] = '{"cwd": "~"}' }, function(w)
   assert(w.shell == "bash")
@@ -115,7 +143,9 @@ expect_error("resume service needs a command", {
 local function check(label, fn)
   count = count + 1
   local ok, problem = pcall(fn)
-  if not ok then failures[#failures + 1] = label .. ": " .. tostring(problem) end
+  if not ok then
+    failures[#failures + 1] = label .. ": " .. tostring(problem)
+  end
 end
 
 check("quoting", function()
@@ -125,9 +155,15 @@ end)
 check("resume text checks the environment", function()
   local text = shells.resume_text("zsh", "/w d", { B = "~/x", A = "it's" }, "npm run server # comment")
   local home = os.getenv("HOME")
-  assert(text == "if [ \"${A-}\" = 'it'\\''s' ] && [ \"${B-}\" = '" .. home .. "/x' ]; then\n"
-    .. "builtin cd -- '/w d' && {\nnpm run server # comment\n}\nelse\n"
-    .. "echo 'Resume skipped: A, B do not match this workspace.' >&2\nfi", text)
+  assert(
+    text
+      == "if [ \"${A-}\" = 'it'\\''s' ] && [ \"${B-}\" = '"
+        .. home
+        .. "/x' ]; then\n"
+        .. "builtin cd -- '/w d' && {\nnpm run server # comment\n}\nelse\n"
+        .. "echo 'Resume skipped: A, B do not match this workspace.' >&2\nfi",
+    text
+  )
   assert(shells.resume_text("fish", "/w", nil, "make") == "builtin cd -- '/w'; and begin\nmake\nend")
 end)
 check("zsh history round trip", function()
@@ -148,7 +184,9 @@ check("bash history round trip", function()
 end)
 
 check("foreground shell is idle only at a fish, zsh, or bash prompt", function()
-  local function fg(name) return { foreground = { name = name, pid = 1 } } end
+  local function fg(name)
+    return { foreground = { name = name, pid = 1 } }
+  end
   assert(shells.foreground_shell(fg("fish")) == "fish" and shells.foreground_shell(fg("-zsh")) == "zsh")
   assert(shells.foreground_shell(fg("/opt/homebrew/bin/bash")) == "bash")
   assert(shells.foreground_shell(fg("sleep")) == nil and shells.foreground_shell(fg("fishy")) == nil)
@@ -159,7 +197,7 @@ end)
 check("util splits on NUL bytes", function()
   local parts = util.split_nul("a\0bc\0\0d")
   assert(#parts == 3 and parts[1] == "a" and parts[2] == "bc" and parts[3] == "d")
-  assert(#util.split_nul("") == 0 and #util.split_nul("x")== 1)
+  assert(#util.split_nul("") == 0 and #util.split_nul("x") == 1)
   assert(util.has_nul("a\0b") and not util.has_nul("ab"))
 end)
 
@@ -171,7 +209,9 @@ local function expect_throws(label, message, fn)
   end)
 end
 
-local function make_pane(pane) return { pane = pane } end
+local function make_pane(pane)
+  return { pane = pane }
+end
 
 check("layout without windows is one pane", function()
   local windows = layout.build({}, make_pane)
@@ -183,12 +223,21 @@ check("layout builds splits, labels, and floating panes", function()
     windows = {
       {
         label = "Main",
-        layout = { split = {
-          direction = "horizontal", ratio = 0.3,
-          before = { pane = { label = "left" } },
-          after = { split = { direction = "vertical", ratio = 0.5,
-            before = { pane = { label = "top" } }, after = { pane = { label = "bottom" } } } },
-        } },
+        layout = {
+          split = {
+            direction = "horizontal",
+            ratio = 0.3,
+            before = { pane = { label = "left" } },
+            after = {
+              split = {
+                direction = "vertical",
+                ratio = 0.5,
+                before = { pane = { label = "top" } },
+                after = { pane = { label = "bottom" } },
+              },
+            },
+          },
+        },
         floating = {
           { bounds = { 0.1, 0.2, 0.5, 0.6 }, layout = { pane = { label = "float" } } },
         },
@@ -208,12 +257,16 @@ end)
 
 local function one(node, extra)
   local window = { layout = node }
-  for key, value in pairs(extra or {}) do window[key] = value end
+  for key, value in pairs(extra or {}) do
+    window[key] = value
+  end
   return { windows = { window } }
 end
 local function split_of(fields)
   local split = { direction = "horizontal", ratio = 0.5, before = { pane = {} }, after = { pane = {} } }
-  for key, value in pairs(fields) do split[key] = value end
+  for key, value in pairs(fields) do
+    split[key] = value
+  end
   return { split = split }
 end
 local function floating(bounds)
@@ -355,15 +408,17 @@ end)
 
 if stubbed then
   check("stub rex.exec", function()
-    local ok = rex.exec({ "/bin/sh", "-c", 'printf "%s|" "$1"; echo oops >&2; exit 3', "sh", "it's a \"test\"" })
-    assert(not ok.ok and ok.code == 3 and ok.stdout == "it's a \"test\"|" and ok.stderr == "oops\n", ok.stdout)
-    assert(rex.exec({ "/bin/test", "-d", "/" }).ok)
+    local ok = assert(rex.exec({ "/bin/sh", "-c", 'printf "%s|" "$1"; echo oops >&2; exit 3', "sh", 'it\'s a "test"' }))
+    assert(not ok.ok and ok.code == 3 and ok.stdout == 'it\'s a "test"|' and ok.stderr == "oops\n", ok.stdout)
+    assert(assert(rex.exec({ "/bin/test", "-d", "/" })).ok)
   end)
   check("stub rex.json", function()
-    local value = rex.json.decode('{"a": [1, 2.5, -3e2], "b": {"c": "x\\ny \\u00e9 \\ud83d\\ude00"}, "t": true, "f": false}')
+    local value =
+      rex.json.decode('{"a": [1, 2.5, -3e2], "b": {"c": "x\\ny \\u00e9 \\ud83d\\ude00"}, "t": true, "f": false}')
     assert(value.a[2] == 2.5 and value.a[3] == -300 and value.t == true and value.f == false)
     assert(value.b.c == "x\ny \195\169 \240\159\152\128")
-    local again = rex.json.decode(rex.json.encode(value, { indent = true }))
+    local encoded = assert(rex.json.encode(value, { indent = true }))
+    local again = rex.json.decode(encoded)
     assert(again.b.c == value.b.c and again.a[1] == 1)
     assert(rex.json.encode({ 1, "a" }) == '[1,"a"]' and rex.json.encode({ k = {} }) == '{"k":[]}')
     local bad, err = rex.json.decode('{"a": }')
@@ -373,6 +428,10 @@ if stubbed then
 end
 
 run({ "/bin/rm", "-rf", dir })
-if #failures > 0 then error(#failures .. " of " .. count .. " failed:\n" .. table.concat(failures, "\n"), 0) end
-if stubbed then print(count .. " passed") end
+if #failures > 0 then
+  error(#failures .. " of " .. count .. " failed:\n" .. table.concat(failures, "\n"), 0)
+end
+if stubbed then
+  print(count .. " passed")
+end
 return count .. " passed"

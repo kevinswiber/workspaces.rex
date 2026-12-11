@@ -26,12 +26,16 @@ local key_pattern = "^ws_[%da-f]+_[%da-f]+_[%da-f]+_[%da-f]+_[%da-f]+$"
 -- Returns the session key in a join file's text, or nil if it isn't one.
 function M.parse(text)
   local key = type(text) == "string" and text:match("^([^\n]*)")
-  if key and #key == 39 and key:match(key_pattern) then return key end
+  if key and #key == 39 and key:match(key_pattern) then
+    return key
+  end
 end
 
 -- Newest first. Rex session IDs are UUIDv7, so they sort by creation time.
 function M.sort(candidates)
-  table.sort(candidates, function(a, b) return a.session_id > b.session_id end)
+  table.sort(candidates, function(a, b)
+    return a.session_id > b.session_id
+  end)
   return candidates
 end
 
@@ -39,9 +43,13 @@ end
 function M.choose(candidates, name)
   local best
   for _, candidate in ipairs(candidates) do
-    if candidate.name == name and (not best or candidate.session_id > best.session_id) then best = candidate end
+    if candidate.name == name and (not best or candidate.session_id > best.session_id) then
+      best = candidate
+    end
   end
-  if not best then error("No running session of the workspace " .. tostring(name) .. ".", 0) end
+  if not best then
+    error("No running session of the workspace " .. tostring(name) .. ".", 0)
+  end
   return best
 end
 
@@ -56,14 +64,20 @@ end
 -- Live sessions with a workspace record, newest first.
 function M.candidates(store)
   local result, err = rex.call("session.list")
-  if not result then error(err, 0) end
+  if not result then
+    error(err, 0)
+  end
   local candidates = {}
   for _, session in ipairs(result.sessions or {}) do
     local key = store.session_key(session.session_id)
     local ok, record = pcall(store.record, session.session_id)
     if key and ok and record then
       candidates[#candidates + 1] = {
-        key = key, session_id = session.session_id, name = record.name, cwd = record.cwd, label = session.label,
+        key = key,
+        session_id = session.session_id,
+        name = record.name,
+        cwd = record.cwd,
+        label = session.label,
       }
     end
   end
@@ -94,7 +108,9 @@ end
 -- Returns the key in a pane's join file, or nil.
 function M.read(store, block_id)
   local file = io.open(M.path(store, block_id), "r")
-  if not file then return nil end
+  if not file then
+    return nil
+  end
   local text = file:read("*a")
   file:close()
   return M.parse(text)
@@ -109,7 +125,9 @@ end
 -- run, so that text runs too. Returns true if Enter was sent.
 function M.press_enter(block_id)
   local process = rex.block.call(terminal, "process", { block_id = block_id })
-  if not shells.foreground_shell(process) then return false end
+  if not shells.foreground_shell(process) then
+    return false
+  end
   local sent = rex.block.call(terminal, "input", { block_id = block_id, parts = { { key = "enter" } } })
   return sent and true or false
 end
@@ -121,10 +139,14 @@ function M.live_blocks(sessions)
   for _, session in ipairs(sessions) do
     local attached = rex.call("session.attach", { session_id = session.session_id })
     local view = attached and attached.view
-    if not view then return nil end
+    if not view then
+      return nil
+    end
     for _, tab in ipairs(view.windows or {}) do
       for _, layer in ipairs(tab.layers or {}) do
-        for _, block in ipairs(layer.blocks or {}) do blocks[M.file_name(block.block_id)] = true end
+        for _, block in ipairs(layer.blocks or {}) do
+          blocks[M.file_name(block.block_id)] = true
+        end
       end
     end
   end

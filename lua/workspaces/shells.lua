@@ -3,7 +3,9 @@
 local M = {}
 
 function M.quote(shell, value)
-  if shell == "fish" then return "'" .. value:gsub("[\\']", "\\%0") .. "'" end
+  if shell == "fish" then
+    return "'" .. value:gsub("[\\']", "\\%0") .. "'"
+  end
   return "'" .. value:gsub("'", "'\\''") .. "'"
 end
 
@@ -33,7 +35,8 @@ end]]
 -- for a workspace pane's shell. The bootstrap for each shell checks that the
 -- hook is loaded, then lets it act on the REXWS_ variables.
 function M.pane(store, shell, env)
-  local path = assert(store.shell_path(shell), "Could not find " .. shell .. ". Set the plugin's " .. shell .. " option.")
+  local path =
+    assert(store.shell_path(shell), "Could not find " .. shell .. ". Set the plugin's " .. shell .. " option.")
   env.REXWS_PANE = "1"
   env.REXWS_SHELL = path
   if shell == "fish" then
@@ -42,7 +45,9 @@ function M.pane(store, shell, env)
     -- zsh reads .zshenv from ZDOTDIR. The bootstrap's .zshenv restores the
     -- user's ZDOTDIR, so the rest of their startup files load as usual.
     local zdotdir = os.getenv("ZDOTDIR")
-    if zdotdir and zdotdir ~= "" then env.REXWS_ZDOTDIR = zdotdir end
+    if zdotdir and zdotdir ~= "" then
+      env.REXWS_ZDOTDIR = zdotdir
+    end
     env.ZDOTDIR = store.root .. "/shell/bootstrap/zsh"
     return { path, "-l" }, env, false
   end
@@ -54,29 +59,39 @@ end
 -- environment, change to the workspace directory, and run the command.
 function M.resume_text(shell, cwd, environment, command)
   local names = {}
-  for name in pairs(environment or {}) do names[#names + 1] = name end
+  for name in pairs(environment or {}) do
+    names[#names + 1] = name
+  end
   table.sort(names)
   local home = assert(os.getenv("HOME"))
   local checks = {}
   for _, name in ipairs(names) do
     local expected = environment[name]
-    if expected:sub(1, 2) == "~/" then expected = home .. expected:sub(2) end
+    if expected:sub(1, 2) == "~/" then
+      expected = home .. expected:sub(2)
+    end
     if shell == "fish" then
-      checks[#checks + 1] = ("test (count $%s) -eq 1; and test \"$%s\" = %s"):format(name, name, M.quote(shell, expected))
+      checks[#checks + 1] = ('test (count $%s) -eq 1; and test "$%s" = %s'):format(name, name, M.quote(shell, expected))
     else
-      checks[#checks + 1] = ("[ \"${%s-}\" = %s ]"):format(name, M.quote(shell, expected))
+      checks[#checks + 1] = ('[ "${%s-}" = %s ]'):format(name, M.quote(shell, expected))
     end
   end
   local message = "Resume skipped: " .. table.concat(names, ", ") .. " does not match this workspace."
-  if #names > 1 then message = "Resume skipped: " .. table.concat(names, ", ") .. " do not match this workspace." end
+  if #names > 1 then
+    message = "Resume skipped: " .. table.concat(names, ", ") .. " do not match this workspace."
+  end
   local skipped = "echo " .. M.quote(shell, message) .. " >&2"
   if shell == "fish" then
     local run = "builtin cd -- " .. M.quote(shell, cwd) .. "; and begin\n" .. command .. "\nend"
-    if #checks == 0 then return run end
+    if #checks == 0 then
+      return run
+    end
     return "if " .. table.concat(checks, "; and ") .. "\n" .. run .. "\nelse\n" .. skipped .. "\nend"
   end
   local run = "builtin cd -- " .. M.quote(shell, cwd) .. " && {\n" .. command .. "\n}"
-  if #checks == 0 then return run end
+  if #checks == 0 then
+    return run
+  end
   return "if " .. table.concat(checks, " && ") .. "; then\n" .. run .. "\nelse\n" .. skipped .. "\nfi"
 end
 
@@ -85,9 +100,12 @@ end
 -- "process" block call. A login shell's leading "-" is dropped.
 function M.foreground_shell(process)
   local foreground = type(process) == "table" and process.foreground
-  local name = type(foreground) == "table" and type(foreground.name) == "string"
+  local name = type(foreground) == "table"
+    and type(foreground.name) == "string"
     and foreground.name:gsub("^%-", ""):match("([^/]+)$")
-  if name == "fish" or name == "zsh" or name == "bash" then return name end
+  if name == "fish" or name == "zsh" or name == "bash" then
+    return name
+  end
 end
 
 return M

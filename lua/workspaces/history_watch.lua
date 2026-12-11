@@ -8,6 +8,8 @@ rex.on("session_destroyed", function(_, event)
   local key = store.session_key(event.session_id)
   if key then
     -- Allow closing fish processes to finish their history writes.
-    rex.after(2, function() store.cleanup(true, key) end)
+    rex.after(2, function()
+      store.cleanup(true, key)
+    end)
   end
 end)

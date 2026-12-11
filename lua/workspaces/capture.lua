@@ -4,22 +4,30 @@ local util = require("workspaces.util")
 local function read_optional(path)
   local file, err = io.open(path, "r")
   if not file then
-    if err and err:find("no such file or directory", 1, true) then return nil end
+    if err and err:find("no such file or directory", 1, true) then
+      return nil
+    end
     error(err, 0)
   end
   local content, read_err = file:read("*a")
   file:close()
-  if not content then error(read_err, 0) end
+  if not content then
+    error(read_err, 0)
+  end
   return content
 end
 
 local function check_reply(value, reason, detail)
-  if value ~= nil or reason == "cancelled" then return value end
+  if value ~= nil or reason == "cancelled" then
+    return value
+  end
   error("Could not open the workspace picker: " .. (detail or reason or "no selection"), 0)
 end
 
 function M.name(store, files, id, requested)
-  if requested then return requested end
+  if requested then
+    return requested
+  end
   local original = store.workspace_for_session(id)
   local items = {}
   for _, workspace in ipairs(files.load(store)) do
@@ -35,16 +43,22 @@ function M.name(store, files, id, requested)
   -- The new-workspace choice uses a slash, which cannot occur in a workspace file name.
   local new = "/new"
   items[#items + 1] = { id = new, title = "Save as New Workspace…", icon = "plus" }
-  local name = check_reply(rex.ui.pick { title = "Save to Workspace", items = items })
-  if name ~= new then return name end
+  local name = check_reply(rex.ui.pick({ title = "Save to Workspace", items = items }))
+  if name ~= new then
+    return name
+  end
 
-  name = check_reply(rex.ui.input { title = "New Workspace Name", placeholder = "my-workspace", confirm = "Create Workspace" })
+  name = check_reply(
+    rex.ui.input({ title = "New Workspace Name", placeholder = "my-workspace", confirm = "Create Workspace" })
+  )
   return name, true
 end
 
 local function workspace_path(dir, name)
-  assert(type(name) == "string" and name ~= "" and not name:find("[/%c]"),
-    "Use a workspace name without slashes or control characters")
+  assert(
+    type(name) == "string" and name ~= "" and not name:find("[/%c]"),
+    "Use a workspace name without slashes or control characters"
+  )
   return dir .. "/" .. name .. ".json"
 end
 
@@ -52,52 +66,73 @@ function M.target(store, files, name, must_be_new)
   local dir = files.directory(store)
   local path = workspace_path(dir, name)
   local original = read_optional(path)
-  if must_be_new and original ~= nil then error("A workspace named " .. name .. " already exists.", 0) end
+  if must_be_new and original ~= nil then
+    error("A workspace named " .. name .. " already exists.", 0)
+  end
   return {
-    dir = dir, path = path, original = original,
+    dir = dir,
+    path = path,
+    original = original,
     value = original and files.decode(original, path) or {},
   }
 end
 
 function M.write(store, target)
   local json, err = rex.json.encode(target.value, { indent = true })
-  if not json then error(err, 0) end
+  if not json then
+    error(err, 0)
+  end
   store.exec({ "/bin/mkdir", "-p", target.dir })
   local tmp = store.exec({ "/usr/bin/mktemp", target.dir .. "/.workspace.XXXXXX" }):gsub("\n$", "")
   local ok, write_err = pcall(function()
     local file = assert(io.open(tmp, "w"))
-    local written, err = file:write(json, "\n")
+    local written, file_err = file:write(json, "\n")
     local closed, close_err = file:close()
-    assert(written and closed, err or close_err)
+    assert(written and closed, file_err or close_err)
     if target.original == nil then
       store.exec({ "/bin/ln", tmp, target.path })
     else
-      assert(read_optional(target.path) == target.original, "The workspace file changed while it was open. Try saving again.")
+      assert(
+        read_optional(target.path) == target.original,
+        "The workspace file changed while it was open. Try saving again."
+      )
       assert(os.rename(tmp, target.path))
     end
   end)
   os.remove(tmp)
-  if not ok then error(write_err, 0) end
+  if not ok then
+    error(write_err, 0)
+  end
 end
 
 local function fish_history(store, key, script, args)
   local command = { store.fish, "--no-config", "-c", script, "--" }
-  for _, arg in ipairs(args or {}) do command[#command + 1] = arg end
+  for _, arg in ipairs(args or {}) do
+    command[#command + 1] = arg
+  end
   local result, err = rex.exec(command, {
     env = { fish_history = key, XDG_DATA_HOME = store.data:sub(1, -6) },
     timeout = 5,
     text = false,
   })
   if not result or not result.ok then
-    error(err or (result and result.stderr ~= "" and result.stderr) or "Fish could not read or seed workspace history.", 0)
+    error(
+      err or (result and result.stderr ~= "" and result.stderr) or "Fish could not read or seed workspace history.",
+      0
+    )
   end
   return result.stdout
 end
 
 local function fish_seed(store, key, commands)
   local reversed = {}
-  for i = #commands, 1, -1 do reversed[#reversed + 1] = commands[i] end
-  fish_history(store, key, [[
+  for i = #commands, 1, -1 do
+    reversed[#reversed + 1] = commands[i]
+  end
+  fish_history(
+    store,
+    key,
+    [[
     builtin history append -- $argv; or exit 1
     builtin history save; or exit 1
     # Fish can give newly appended entries a timestamp one second ahead.
@@ -107,23 +142,29 @@ local function fish_seed(store, key, commands)
         command sleep 0.1
       end
     end
-  ]], reversed)
+  ]],
+    reversed
+  )
 end
 
 -- zsh keeps bytes that it uses internally behind a 0x83 Meta byte, with bit 5
 -- flipped. Encoding every byte in the Meta range this way reads back the same.
 local function metafy(text)
-  return (text:gsub("[\131-\162]", function(c)
-    local b = c:byte()
-    return "\131" .. string.char(b % 64 >= 32 and b - 32 or b + 32)
-  end))
+  return (
+    text:gsub("[\131-\162]", function(c)
+      local b = c:byte()
+      return "\131" .. string.char(b % 64 >= 32 and b - 32 or b + 32)
+    end)
+  )
 end
 
 local function unmetafy(text)
-  return (text:gsub("\131(.)", function(c)
-    local b = c:byte()
-    return string.char(b % 64 >= 32 and b - 32 or b + 32)
-  end))
+  return (
+    text:gsub("\131(.)", function(c)
+      local b = c:byte()
+      return string.char(b % 64 >= 32 and b - 32 or b + 32)
+    end)
+  )
 end
 
 -- Formats history entries, oldest first, in a zsh or bash history file.
@@ -145,7 +186,9 @@ end
 -- command is the newest entry and the first one Up recalls.
 function M.format_history(shell, commands, time)
   local entries = {}
-  for i = #commands, 1, -1 do entries[#entries + 1] = { time = time, command = commands[i] } end
+  for i = #commands, 1, -1 do
+    entries[#entries + 1] = { time = time, command = commands[i] }
+  end
   return M.format_entries(shell, entries)
 end
 
@@ -164,7 +207,9 @@ function M.parse_history(shell, content)
         entries[#entries + 1] = current
       end
     end
-    for _, entry in ipairs(entries) do entry.command = unmetafy(entry.command) end
+    for _, entry in ipairs(entries) do
+      entry.command = unmetafy(entry.command)
+    end
   else
     -- With timestamps, every line up to the next "#<time>" line is part of the
     -- same command. Without them, each line is a command.
@@ -178,20 +223,28 @@ function M.parse_history(shell, content)
       elseif line ~= "" then
         current = { time = time, command = line }
         entries[#entries + 1] = current
-        if not time then current = nil end
+        if not time then
+          current = nil
+        end
       end
     end
-    for _, entry in ipairs(entries) do entry.command = entry.command:gsub("\n+$", "") end
+    for _, entry in ipairs(entries) do
+      entry.command = entry.command:gsub("\n+$", "")
+    end
   end
   return entries
 end
 
 local function append_file(path, text)
   local file, err = io.open(path, "a")
-  if not file then error(err, 0) end
+  if not file then
+    error(err, 0)
+  end
   local wrote, write_err = file:write(text)
   local closed, close_err = file:close()
-  if not wrote or not closed then error(write_err or close_err, 0) end
+  if not wrote or not closed then
+    error(write_err or close_err, 0)
+  end
   -- History can hold secrets typed on a command line.
   rex.exec({ "/bin/chmod", "600", path })
 end
@@ -199,7 +252,9 @@ end
 -- The history file a shell keeps when no workspace isolates it.
 local function shared_history(store, shell)
   local home = assert(os.getenv("HOME"))
-  if shell == "fish" then return store.data .. "/fish_history" end
+  if shell == "fish" then
+    return store.data .. "/fish_history"
+  end
   if shell == "zsh" then
     local zdotdir = os.getenv("ZDOTDIR")
     return (zdotdir and zdotdir ~= "" and zdotdir or home) .. "/.zsh_history"
@@ -208,16 +263,22 @@ local function shared_history(store, shell)
 end
 
 function M.seed_history(store, key, commands, shell)
-  if not commands or #commands == 0 then return end
+  if not commands or #commands == 0 then
+    return
+  end
   shell = shell or "fish"
-  if shell == "fish" then return fish_seed(store, key, commands) end
+  if shell == "fish" then
+    return fish_seed(store, key, commands)
+  end
   local now = os.time()
   local path = store.history_file(shell, key)
   local existing = read_optional(path)
   local separator = existing and existing ~= "" and existing:sub(-1) ~= "\n" and "\n" or ""
   append_file(path, separator .. M.format_history(shell, commands, now))
   -- Commands typed in the session must have a later time than the seed.
-  while os.time() <= now do rex.exec({ "/bin/sleep", "0.1" }) end
+  while os.time() <= now do
+    rex.exec({ "/bin/sleep", "0.1" })
+  end
 end
 
 -- Prepares a new isolated history: a copy of the shell's shared history when
@@ -240,9 +301,13 @@ function M.prepare_history(store, key, history, shell)
       -- Give untimed entries a time before the session, so that the shell
       -- doesn't write them again as new and Save History labels them inherited.
       local entries = M.parse_history(shell, read_optional(shared) or "")
-      for _, entry in ipairs(entries) do entry.time = entry.time or started - 1 end
+      for _, entry in ipairs(entries) do
+        entry.time = entry.time or started - 1
+      end
       local file, err = io.open(path, "w")
-      if not file then error(err, 0) end
+      if not file then
+        error(err, 0)
+      end
       file:close()
       store.exec({ "/bin/chmod", "600", path })
       append_file(path, M.format_entries(shell, entries))
@@ -271,7 +336,9 @@ local function read_history(store, key, shell)
     if not seen[entry.command] then
       seen[entry.command] = true
       entries[#entries + 1] = entry
-      if #entries == 200 then break end
+      if #entries == 200 then
+        break
+      end
     end
   end
   return entries
@@ -283,12 +350,16 @@ end
 -- Returns the items, whose ids index into the returned commands.
 function M.history_items(entries, seed)
   local saved, listed = {}, {}
-  for _, command in ipairs(seed or {}) do saved[command] = true end
+  for _, command in ipairs(seed or {}) do
+    saved[command] = true
+  end
   local commands, items = {}, {}
   local function add(command, subtitle)
     commands[#commands + 1] = command
     items[#items + 1] = {
-      id = tostring(#commands), title = command:gsub("\n", " ↵ "), subtitle = subtitle,
+      id = tostring(#commands),
+      title = command:gsub("\n", " ↵ "),
+      subtitle = subtitle,
       selected = saved[command] or nil,
     }
   end
@@ -319,14 +390,20 @@ function M.order_history(commands, chosen, seed)
       history[#history + 1] = command
     end
   end
-  for _, command in ipairs(seed or {}) do add(command) end
-  for _, command in ipairs(commands) do add(command) end
+  for _, command in ipairs(seed or {}) do
+    add(command)
+  end
+  for _, command in ipairs(commands) do
+    add(command)
+  end
   return history
 end
 
 function M.pick_history(store, id, seed)
   local key = store.active(id)
-  if not key then error("Isolate this session's history before saving it.", 0) end
+  if not key then
+    error("Isolate this session's history before saving it.", 0)
+  end
   local record = store.record(id) or {}
   local started, seeded = record.history_started, record.history_seeded
   local shell = record.shell or store.shell
@@ -351,21 +428,29 @@ function M.pick_history(store, id, seed)
   -- Commands from this session come first, then the seed, then inherited history.
   local entries = {}
   for _, group in ipairs(groups) do
-    for _, entry in ipairs(group) do entries[#entries + 1] = entry end
+    for _, entry in ipairs(group) do
+      entries[#entries + 1] = entry
+    end
   end
   local items, commands = M.history_items(entries, seed)
-  if #items == 0 then error("This session has no saved history yet.", 0) end
+  if #items == 0 then
+    error("This session has no saved history yet.", 0)
+  end
 
-  local chosen = check_reply(rex.ui.pick {
+  local chosen = check_reply(rex.ui.pick({
     title = "Choose Commands to Save",
     placeholder = "Filter commands",
     items = items,
     multiple = true,
     confirm = "Save Checked Commands",
-  })
-  if not chosen then return nil end
+  }))
+  if not chosen then
+    return nil
+  end
   -- Unchecking every command of a saved seed empties it. With no seed, there is nothing to save.
-  if #chosen == 0 and #(seed or {}) == 0 then return nil end
+  if #chosen == 0 and #(seed or {}) == 0 then
+    return nil
+  end
   return M.order_history(commands, chosen, seed)
 end
 

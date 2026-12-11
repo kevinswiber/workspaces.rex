@@ -28,20 +28,24 @@ local function workspace_windows(workspace, key, wait_for_marker)
     local env = { REXWS_HISTORY = key, REXWS_WAIT = key and wait_for_marker or nil }
     if startup and startup:match("%S") then
       env.REXWS_STARTUP = startup
-      if workspace.exit_with_startup then env.REXWS_HANDOFF = "1" end
+      if workspace.exit_with_startup then
+        env.REXWS_HANDOFF = "1"
+      end
     end
     if commands and #commands > 0 then
       env.REXWS_COMMANDS = tostring(#commands)
-      for i, command in ipairs(commands) do env["REXWS_COMMAND_" .. i] = command end
+      for i, command in ipairs(commands) do
+        env["REXWS_COMMAND_" .. i] = command
+      end
     end
     local command, login
     command, env, login = shells.pane(store, workspace.shell, env)
     first = false
-    return rex.layout.block {
+    return rex.layout.block({
       flavor = "com.superlogical.terminal.shell",
       label = pane.label,
       options = { shell = "none", cwd = cwd, command = command, env = env, login = login },
-    }
+    })
   end)
   matcher.finish()
   local active_index
@@ -70,12 +74,21 @@ end
 
 local function open_workspace_tab(id, spec, focus)
   local tab, err = rex.call("session.new_window", {
-    session_id = id, window_label = spec.window_label, layout = spec.layout, focus = focus,
+    session_id = id,
+    window_label = spec.window_label,
+    layout = spec.layout,
+    focus = focus,
   })
-  if not tab then error(err, 0) end
+  if not tab then
+    error(err, 0)
+  end
   for _, floating in ipairs(spec.floating or {}) do
     local layer, layer_err = rex.call("session.new_layer", {
-      session_id = id, window_id = tab.window_id, bounds = floating.bounds, layout = floating.layout, focus = focus,
+      session_id = id,
+      window_id = tab.window_id,
+      bounds = floating.bounds,
+      layout = floating.layout,
+      focus = focus,
     })
     if not layer then
       rex.call("session.close_window", { session_id = id, window_id = tab.window_id })
@@ -83,7 +96,9 @@ local function open_workspace_tab(id, spec, focus)
     end
     -- The front floating pane gets focus when its tab is selected.
     tab.focus_block_id = layer.block_ids[1]
-    for _, block in ipairs(layer.block_ids) do tab.block_ids[#tab.block_ids + 1] = block end
+    for _, block in ipairs(layer.block_ids) do
+      tab.block_ids[#tab.block_ids + 1] = block
+    end
   end
   return tab
 end
@@ -91,7 +106,9 @@ end
 -- Starts isolated history for a workspace that asks for it, seeded from its
 -- workspace file. Returns the history key, or nil for shared history.
 local function start_history(id, workspace, fresh)
-  if workspace.history.mode ~= "isolated" then return nil end
+  if workspace.history.mode ~= "isolated" then
+    return nil
+  end
   local key = fresh and store.fresh_key(id) or store.start(id)
   return key, capture.prepare_history(store, key, workspace.history, workspace.shell)
 end
@@ -100,19 +117,27 @@ local function create_workspace_session(ctx, workspace)
   check_workspace_shell(workspace)
   store.watch()
   local session, err = rex.call("session.create", { label = workspace.title })
-  if not session then error(err, 0) end
+  if not session then
+    error(err, 0)
+  end
   local id = session.session_id
   local ok, window = pcall(function()
     local attached, attach_err = rex.call("session.attach", { session_id = id })
-    if not attached then error(attach_err, 0) end
+    if not attached then
+      error(attach_err, 0)
+    end
     store.record_workspace(id, workspace)
     local history_key, times = start_history(id, workspace)
-    if times then store.record_workspace(id, workspace, times) end
+    if times then
+      store.record_workspace(id, workspace, times)
+    end
     local windows, active_index = workspace_windows(workspace, history_key)
     local selected
     for i, spec in ipairs(windows) do
       local window = open_workspace_tab(id, spec, i == active_index)
-      if i == active_index then selected = window end
+      if i == active_index then
+        selected = window
+      end
     end
     return selected
   end)
@@ -131,16 +156,22 @@ end
 
 local function session_workspace(id)
   local name = store.workspace_for_session(id)
-  if not name then error("This session was not opened from a workspace.", 0) end
+  if not name then
+    error("This session was not opened from a workspace.", 0)
+  end
   for _, workspace in ipairs(files.load(store)) do
-    if workspace.name == name then return workspace end
+    if workspace.name == name then
+      return workspace
+    end
   end
   error("Could not find the original workspace: " .. name, 0)
 end
 
 local function session_view(id)
   local view, err = rex.call("session.view", { session_id = id })
-  if not view then error(err, 0) end
+  if not view then
+    error(err, 0)
+  end
   return view
 end
 
@@ -149,7 +180,9 @@ local function tab_members(view)
   for _, tab in ipairs(view.windows or {}) do
     local panes = {}
     for _, layer in ipairs(tab.layers or {}) do
-      for _, pane in ipairs(layer.blocks or {}) do panes[#panes + 1] = pane.block_id end
+      for _, pane in ipairs(layer.blocks or {}) do
+        panes[#panes + 1] = pane.block_id
+      end
     end
     table.sort(panes)
     tabs[tab.window_id] = table.concat(panes, ",")
@@ -161,15 +194,21 @@ local function check_reload_tabs(id, original, created)
   local expected = tab_members(original)
   for _, tab in ipairs(created) do
     local panes = {}
-    for i, pane in ipairs(tab.block_ids) do panes[i] = pane end
+    for i, pane in ipairs(tab.block_ids) do
+      panes[i] = pane
+    end
     table.sort(panes)
     expected[tab.window_id] = table.concat(panes, ",")
   end
   for tab, panes in pairs(tab_members(session_view(id))) do
-    if expected[tab] ~= panes then error("Tabs or panes changed during reload. Try again.", 0) end
+    if expected[tab] ~= panes then
+      error("Tabs or panes changed during reload. Try again.", 0)
+    end
     expected[tab] = nil
   end
-  if next(expected) then error("Tabs or panes changed during reload. Try again.", 0) end
+  if next(expected) then
+    error("Tabs or panes changed during reload. Try again.", 0)
+  end
 end
 
 local changing_workspace = {}
@@ -179,7 +218,9 @@ local function change_workspace(id, run)
   changing_workspace[id] = true
   local ok, result = pcall(run)
   changing_workspace[id] = nil
-  if not ok then error(result, 0) end
+  if not ok then
+    error(result, 0)
+  end
   return result
 end
 
@@ -189,7 +230,7 @@ function M.setup(opts)
   opts = opts or {}
   store.configure(opts)
 
-  rex.action {
+  rex.action({
     name = "open_workspace",
     title = "Open Workspace…",
     category = "Workspace",
@@ -204,46 +245,57 @@ function M.setup(opts)
         local items = {}
         for _, workspace in ipairs(workspaces) do
           items[#items + 1] = {
-            id = workspace.name, title = workspace.title, subtitle = workspace.startup, icon = "terminal",
+            id = workspace.name,
+            title = workspace.title,
+            subtitle = workspace.startup,
+            icon = "terminal",
           }
         end
-        local choice, reason, detail = rex.ui.pick { title = "Open Workspace", items = items }
+        local choice, reason, detail = rex.ui.pick({ title = "Open Workspace", items = items })
         if not choice then
-          if reason == "cancelled" then return end
+          if reason == "cancelled" then
+            return
+          end
           error("Could not open the workspace picker: " .. (detail or reason or "no selection"), 0)
         end
         name = choice
       end
       for _, workspace in ipairs(workspaces) do
-        if workspace.name == name then return create_workspace_session(ctx, workspace) end
+        if workspace.name == name then
+          return create_workspace_session(ctx, workspace)
+        end
       end
       error("Unknown workspace: " .. name, 0)
     end,
-  }
+  })
 
-  rex.action {
+  rex.action({
     name = "save_workspace_layout",
     title = "Save Layout to Workspace…",
     category = "Workspace",
     args = { workspace = "string?" },
     run = function(ctx, args)
       local name, must_be_new = capture.name(store, files, ctx.session_id, args.workspace)
-      if not name then return end
+      if not name then
+        return
+      end
       local target = capture.target(store, files, name, must_be_new)
       target.value.windows = layout.capture(ctx.session_id)
       capture.write(store, target)
       return { workspace = name, windows = #target.value.windows, path = target.path }
     end,
-  }
+  })
 
-  rex.action {
+  rex.action({
     name = "save_workspace_history",
     title = "Save History to Workspace…",
     category = "Workspace",
     args = { workspace = "string?" },
     run = function(ctx, args)
       local name, must_be_new = capture.name(store, files, ctx.session_id, args.workspace)
-      if not name then return end
+      if not name then
+        return
+      end
       local target = capture.target(store, files, name, must_be_new)
       local saved = target.value.history
       if saved ~= nil and (type(saved) ~= "table" or saved[1] ~= nil) then
@@ -256,11 +308,15 @@ function M.setup(opts)
       local seed = {}
       if type(saved.seed) == "table" then
         for _, command in ipairs(saved.seed) do
-          if type(command) == "string" then seed[#seed + 1] = command end
+          if type(command) == "string" then
+            seed[#seed + 1] = command
+          end
         end
       end
       local history = capture.pick_history(store, ctx.session_id, seed)
-      if not history then return end
+      if not history then
+        return
+      end
       -- An empty Lua table would be written as {} rather than [], so drop an emptied seed.
       saved.mode = "isolated"
       saved.seed = #history > 0 and history or nil
@@ -268,9 +324,9 @@ function M.setup(opts)
       capture.write(store, target)
       return { workspace = name, commands = #history, path = target.path }
     end,
-  }
+  })
 
-  rex.action {
+  rex.action({
     name = "workspace_info",
     title = "Show Workspace",
     category = "Workspace",
@@ -279,22 +335,25 @@ function M.setup(opts)
       local history_active = store.active(ctx.session_id) ~= nil
       local message = record and record.name or "No workspace recorded."
       if ctx.origin == "palette" or ctx.origin == "key" then
-        local _, reason, detail = rex.ui.pick {
+        local _, reason, detail = rex.ui.pick({
           title = "Workspace",
           items = { { id = "done", title = message } },
-        }
+        })
         if reason and reason ~= "cancelled" then
           error("Could not show the workspace: " .. (detail or reason), 0)
         end
       end
       return {
-        session_id = ctx.session_id, workspace = record and record.name, history_mode = record and record.history_mode,
-        history_active = history_active, message = message,
+        session_id = ctx.session_id,
+        workspace = record and record.name,
+        history_mode = record and record.history_mode,
+        history_active = history_active,
+        message = message,
       }
     end,
-  }
+  })
 
-  rex.action {
+  rex.action({
     name = "workspace_join",
     title = "Join Workspace…",
     description = "Use a running workspace's history and startup in this pane.",
@@ -304,7 +363,9 @@ function M.setup(opts)
       local block_id = ctx.block_id
       join.file_name(block_id)
       local candidates = join.candidates(store)
-      if #candidates == 0 then error("No workspace session is running.", 0) end
+      if #candidates == 0 then
+        error("No workspace session is running.", 0)
+      end
       local target
       if args.workspace then
         target = join.choose(candidates, args.workspace)
@@ -312,32 +373,44 @@ function M.setup(opts)
         local items = {}
         for _, candidate in ipairs(candidates) do
           items[#items + 1] = {
-            id = candidate.key, title = candidate.name, subtitle = candidate.label or candidate.cwd, icon = "terminal",
+            id = candidate.key,
+            title = candidate.name,
+            subtitle = candidate.label or candidate.cwd,
+            icon = "terminal",
           }
         end
-        local choice, reason, detail = rex.ui.pick { title = "Join Workspace", items = items }
+        local choice, reason, detail = rex.ui.pick({ title = "Join Workspace", items = items })
         if not choice then
-          if reason == "cancelled" then return end
+          if reason == "cancelled" then
+            return
+          end
           error("Could not open the workspace picker: " .. (detail or reason or "no selection"), 0)
         end
         for _, candidate in ipairs(candidates) do
-          if candidate.key == choice then target = candidate end
+          if candidate.key == choice then
+            target = candidate
+          end
         end
-        if not target then error("That workspace session has closed.", 0) end
+        if not target then
+          error("That workspace session has closed.", 0)
+        end
       end
       join.check(target, ctx.session_id)
       store.watch()
       join.write(store, block_id, target.key)
       local entered = join.press_enter(block_id)
       return {
-        workspace = target.name, session_id = target.session_id, block_id = block_id, entered = entered,
+        workspace = target.name,
+        session_id = target.session_id,
+        block_id = block_id,
+        entered = entered,
         message = entered and ("The pane joined " .. target.name .. ".")
           or ("The pane is busy. It joins " .. target.name .. " at its next prompt. Press Enter in it."),
       }
     end,
-  }
+  })
 
-  rex.action {
+  rex.action({
     name = "workspace_leave",
     title = "Leave Workspace",
     description = "Stop using a joined workspace in this pane.",
@@ -351,14 +424,16 @@ function M.setup(opts)
       end
       local entered = join.press_enter(block_id)
       return {
-        block_id = block_id, left = true, entered = entered,
+        block_id = block_id,
+        left = true,
+        entered = entered,
         message = entered and "The pane left the workspace."
           or "The pane is busy. It leaves the workspace at its next prompt. Press Enter in it.",
       }
     end,
-  }
+  })
 
-  rex.action {
+  rex.action({
     name = "workspace_isolate_history",
     title = "Isolate Session History",
     description = "Use isolated shell history in this session.",
@@ -370,20 +445,22 @@ function M.setup(opts)
       end)
       return { message = "History is isolated. Panes switch at their next prompt." }
     end,
-  }
+  })
 
-  rex.action {
+  rex.action({
     name = "workspace_share_history",
     title = "Use Shared History",
     description = "Restore the panes' previous shell history in this session.",
     category = "Workspace",
     run = function(ctx)
-      change_workspace(ctx.session_id, function() store.stop(ctx.session_id) end)
+      change_workspace(ctx.session_id, function()
+        store.stop(ctx.session_id)
+      end)
       return { message = "Panes restore their previous history at the next prompt." }
     end,
-  }
+  })
 
-  rex.action {
+  rex.action({
     name = "reset_workspace_history",
     title = "Reset History from Workspace",
     description = "Seed fresh shell history from the original workspace. Open tabs and panes keep running.",
@@ -392,7 +469,7 @@ function M.setup(opts)
       local id = ctx.session_id
       local workspace = session_workspace(id)
       if workspace.history.mode ~= "isolated" then
-        error(workspace.title .. " uses shared history. Set history.mode to \"isolated\" to seed it.", 0)
+        error(workspace.title .. ' uses shared history. Set history.mode to "isolated" to seed it.', 0)
       end
       return change_workspace(id, function()
         local previous = store.active(id)
@@ -408,9 +485,9 @@ function M.setup(opts)
         }
       end)
     end,
-  }
+  })
 
-  rex.action {
+  rex.action({
     name = "reload_workspace",
     title = "Reload Workspace…",
     description = "Replace this session's tabs with the workspace layout and rerun startup.",
@@ -419,16 +496,23 @@ function M.setup(opts)
       local id = ctx.session_id
       local workspace = session_workspace(id)
       local original = session_view(id)
-      local choice, reason, detail = rex.ui.pick {
+      local choice, reason, detail = rex.ui.pick({
         title = "Reload " .. workspace.title .. "?",
         items = {
           { id = "cancel", title = "Cancel" },
-          { id = "reload", title = "Replace Tabs and Reload",
-            subtitle = "Close the current tabs and stop the programs running in them." },
+          {
+            id = "reload",
+            title = "Replace Tabs and Reload",
+            subtitle = "Close the current tabs and stop the programs running in them.",
+          },
         },
-      }
-      if not choice and reason ~= "cancelled" then error(detail or reason or "Could not show reload confirmation.", 0) end
-      if choice ~= "reload" then return end
+      })
+      if not choice and reason ~= "cancelled" then
+        error(detail or reason or "Could not show reload confirmation.", 0)
+      end
+      if choice ~= "reload" then
+        return
+      end
 
       return change_workspace(id, function()
         local previous = store.active(id)
@@ -443,39 +527,50 @@ function M.setup(opts)
         local created = {}
         local ok, reload_err = pcall(function()
           check_reload_tabs(id, original, created)
-          for _, spec in ipairs(specs) do created[#created + 1] = open_workspace_tab(id, spec, false) end
+          for _, spec in ipairs(specs) do
+            created[#created + 1] = open_workspace_tab(id, spec, false)
+          end
           check_reload_tabs(id, original, created)
           store.replace_history(id, previous, key)
           store.record_workspace(id, workspace, times)
         end)
         if not ok then
-          if store.active(id) == key and key ~= previous then store.replace_history(id, key, previous) end
-          for _, tab in ipairs(created) do rex.call("session.close_window", { session_id = id, window_id = tab.window_id }) end
+          if store.active(id) == key and key ~= previous then
+            store.replace_history(id, key, previous)
+          end
+          for _, tab in ipairs(created) do
+            rex.call("session.close_window", { session_id = id, window_id = tab.window_id })
+          end
           error(reload_err, 0)
         end
 
         local errors = {}
         for _, tab in ipairs(original.windows or {}) do
           local closed, err = rex.call("session.close_window", { session_id = id, window_id = tab.window_id })
-          if not closed then errors[#errors + 1] = err end
+          if not closed then
+            errors[#errors + 1] = err
+          end
         end
         local window_id = created[active_index].window_id
         local focused, focus_err = rex.call("session.focus_window", { session_id = id, window_id = window_id })
         if focused and created[active_index].focus_block_id then
           focused, focus_err = rex.call("session.focus_block", {
-            session_id = id, block_id = created[active_index].focus_block_id,
+            session_id = id,
+            block_id = created[active_index].focus_block_id,
           })
         end
-        if not focused then errors[#errors + 1] = focus_err end
+        if not focused then
+          errors[#errors + 1] = focus_err
+        end
         if #errors > 0 then
           error("Replacement tabs were opened, but Rex could not finish reloading: " .. table.concat(errors, "; "), 0)
         end
         return { session_id = id, workspace = workspace.name, window_id = window_id, tabs = #created }
       end)
     end,
-  }
+  })
 
-  rex.action {
+  rex.action({
     name = "resume_workspace_services",
     title = "Resume Workspace Services",
     description = "Restart missing workspace services in their existing panes.",
@@ -494,22 +589,24 @@ function M.setup(opts)
         for i, service in ipairs(result.services) do
           items[i] = { id = tostring(i), title = service.pane, subtitle = service.status }
         end
-        rex.ui.pick { title = "Resume Workspace Services", items = items }
+        rex.ui.pick({ title = "Resume Workspace Services", items = items })
       end
       return result
     end,
-  }
+  })
 
-  rex.action {
+  rex.action({
     name = "workspace_ensure_history_watcher",
     title = "Start Workspace History Cleanup Watcher",
     category = "Workspace",
     run = function(ctx)
-      if ctx.session_id and (store.active(ctx.session_id) or store.record(ctx.session_id)) then store.watch() end
+      if ctx.session_id and (store.active(ctx.session_id) or store.record(ctx.session_id)) then
+        store.watch()
+      end
     end,
-  }
+  })
 
-  rex.action {
+  rex.action({
     name = "workspace_clean_history",
     title = "Preview Workspace History Cleanup",
     category = "Workspace",
@@ -518,7 +615,7 @@ function M.setup(opts)
       local apply = args.apply == true
       return { applied = apply, files = store.cleanup(apply) }
     end,
-  }
+  })
 end
 
 return M

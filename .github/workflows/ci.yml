@@ -11,8 +11,36 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install LuaJIT, Lua 5.4, fish, and zsh
-        run: sudo apt-get update && sudo apt-get install -y luajit lua5.4 fish zsh
+      - name: Install LuaJIT, Lua 5.4, Luacheck, fish, and zsh
+        run: sudo apt-get update && sudo apt-get install -y luajit lua5.4 lua-check fish zsh
+
+      - name: Install LuaLS
+        env:
+          LUALS_VERSION: 3.19.2
+        run: |
+          mkdir -p /tmp/luals
+          curl -fsSL "https://github.com/LuaLS/lua-language-server/releases/download/${LUALS_VERSION}/lua-language-server-${LUALS_VERSION}-linux-x64.tar.gz" \
+            | tar -xz -C /tmp/luals
+          echo "/tmp/luals/bin" >> "$GITHUB_PATH"
+
+      - name: Install StyLua
+        env:
+          STYLUA_VERSION: 2.6.0
+        run: |
+          mkdir -p /tmp/stylua
+          curl -fsSL -o /tmp/stylua/stylua.zip "https://github.com/JohnnyMorganz/StyLua/releases/download/v${STYLUA_VERSION}/stylua-linux-x86_64.zip"
+          unzip -q /tmp/stylua/stylua.zip -d /tmp/stylua
+          chmod +x /tmp/stylua/stylua
+          echo "/tmp/stylua" >> "$GITHUB_PATH"
+
+      - name: Check Lua formatting with StyLua
+        run: stylua --check .
+
+      - name: Lint Lua with Luacheck
+        run: luacheck .
+
+      - name: Type-check Lua with LuaLS
+        run: lua-language-server --check . --checklevel=Warning --check_format=pretty
 
       - name: Run the spec under LuaJIT and Lua 5.4
         run: |
