@@ -40,7 +40,12 @@ jobs:
         run: luacheck .
 
       - name: Type-check Lua with LuaLS
-        run: lua-language-server --check . --checklevel=Warning --check_format=pretty
+        run: |
+          lua-language-server --check . --checklevel=Warning --check_format=pretty
+          python3 tests/ci/test-rex-types.py
+
+      - name: Check scratch server cleanup on a closed pipe
+        run: python3 tests/ci/test-meta-cleanup.py
 
       - name: Run the spec under LuaJIT and Lua 5.4
         run: |

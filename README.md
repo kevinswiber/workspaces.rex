@@ -263,7 +263,7 @@ CI type-checks the Lua with [lua-language-server](https://github.com/LuaLS/lua-l
 tools/update-rex-meta.sh
 ```
 
-The script starts a scratch Rex server and never talks to your own. `tests/rex_meta_spec.lua` tests the generator, under LuaJIT or Lua 5.4.
+The script starts a scratch Rex server and never talks to your own. Run `tests/rex_meta_spec.lua` with LuaJIT or Lua 5.4 to test the generator. Run `python3 tests/ci/test-rex-types.py` to check which calls LuaLS accepts and rejects, and `python3 tests/ci/test-meta-cleanup.py` to check scratch server cleanup on a closed pipe.
 
 ## License
 
