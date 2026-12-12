@@ -128,8 +128,8 @@ local function read_workspace(store, path, name, history_path)
   elseif history_path then
     check(isolated, name .. '.history.txt requires "mode": "isolated" in history')
     history.seed = {}
-    for command in read_file(history_path):gmatch("[^\n]+") do
-      command = command:gsub("\r$", "")
+    for line in read_file(history_path):gmatch("[^\n]+") do
+      local command = line:gsub("\r$", "")
       if command:match("%S") then
         history.seed[#history.seed + 1] = command
       end

@@ -66,9 +66,9 @@ expect("isolated with seed and inherit", {
 end)
 expect("sidecar seeds isolated history", {
   ["a.json"] = '{"cwd": "~", "history": {"mode": "isolated"}}',
-  ["a.history.txt"] = "one\n\n  \ntwo\r\n",
+  ["a.history.txt"] = "one\r\n\r\n  \ntwo\r\n",
 }, function(w)
-  assert(#w.history.seed == 2 and w.history.seed[2] == "two")
+  assert(#w.history.seed == 2 and w.history.seed[1] == "one" and w.history.seed[2] == "two")
 end)
 expect_error("old history array", { ["a.json"] = '{"cwd": "~", "history": ["one"]}' }, "history is now an object")
 expect_error(
