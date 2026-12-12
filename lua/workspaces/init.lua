@@ -1,4 +1,5 @@
 -- workspaces.rex: Rex sessions opened from workspace files (<dir>/<name>.json).
+local platform = require("workspaces.platform")
 local M = {}
 local store = require("workspaces.history")
 local files = require("workspaces.files")
@@ -18,8 +19,7 @@ local function workspace_windows(workspace, key, wait_for_marker)
     assert(pane.cwd == nil or type(pane.cwd) == "string", "Workspace pane cwd must be a path")
     assert(pane.label == nil or type(pane.label) == "string", "Workspace pane label must be a string")
     local cwd = files.expand_cwd(pane.cwd or (workspace and workspace.cwd))
-    local directory = rex.exec({ "/bin/test", "-d", cwd })
-    if not directory or not directory.ok or cwd:sub(1, 1) ~= "/" then
+    if not platform.absolute(cwd) or not platform.directory(cwd) then
       error("Workspace pane directory is missing or not absolute: " .. cwd, 0)
     end
 
@@ -69,7 +69,11 @@ local function check_workspace_shell(workspace)
   local shell = workspace.shell
   local path = store.shell_path(shell)
   assert(path, "Could not find " .. shell .. ". Set the plugin's " .. shell .. " option to its path.")
-  store.exec({ "/bin/test", "-x", path })
+  if platform.windows then
+    platform.run("if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 is required' }")
+  else
+    store.exec({ "/bin/test", "-x", path })
+  end
 end
 
 local function open_workspace_tab(id, spec, focus)

@@ -1,6 +1,6 @@
 -- Run by `rex do` in the background: removes a workspace session's history and
 -- record files after the session closes.
-local lua_dir = debug.getinfo(1, "S").source:gsub("^@", ""):match("^(.*)/workspaces/[^/]+$")
+local lua_dir = debug.getinfo(1, "S").source:gsub("^@", ""):gsub("\\", "/"):match("^(.*)/workspaces/[^/]+$")
 package.path = lua_dir .. "/?.lua;" .. lua_dir .. "/?/init.lua;" .. package.path
 local store = require("workspaces.history")
 

@@ -2,6 +2,7 @@ local M = {}
 local services = require("workspaces.services")
 local util = require("workspaces.util")
 
+local platform = require("workspaces.platform")
 local function read_file(path)
   local file, err = io.open(path, "r")
   if not file then
@@ -23,19 +24,13 @@ function M.decode(text, path)
   return workspace
 end
 
-function M.expand_cwd(path)
-  local home = assert(os.getenv("HOME"))
-  if path == nil then
-    return home
-  end
-  if path == "~" or path:sub(1, 2) == "~/" then
-    return home .. path:sub(2)
-  end
-  return path
-end
+M.expand_cwd = platform.expand
 
 local shells = { fish = true, zsh = true, bash = true }
 
+if platform.windows then
+  shells = { powershell = true }
+end
 local function read_workspace(store, path, name, history_path)
   local workspace = M.decode(read_file(path), path)
 
@@ -56,7 +51,10 @@ local function read_workspace(store, path, name, history_path)
   )
   check(workspace.cwd == nil or type(workspace.cwd) == "string", "cwd must be a string")
   check(workspace.startup == nil or type(workspace.startup) == "string", "startup must be a string")
-  check(workspace.shell == nil or shells[workspace.shell], 'shell must be "fish", "zsh", or "bash"')
+  check(
+    workspace.shell == nil or shells[workspace.shell],
+    platform.windows and "shell must be powershell on Windows" or 'shell must be "fish", "zsh", or "bash"'
+  )
   workspace.shell = workspace.shell or store.shell or "fish"
   check(
     workspace.exit_with_startup == nil or type(workspace.exit_with_startup) == "boolean",
@@ -96,7 +94,7 @@ local function read_workspace(store, path, name, history_path)
 
   workspace.title = workspace.title or name
   workspace.cwd = M.expand_cwd(workspace.cwd)
-  check(workspace.cwd:sub(1, 1) == "/", "cwd must be an absolute path or start with ~/")
+  check(platform.absolute(workspace.cwd), "cwd must be an absolute path or start with ~/")
 
   local history = workspace.history
   if history == nil then
@@ -146,27 +144,32 @@ end
 
 function M.load(store)
   local dir = M.directory(store)
-  local exists = rex.exec({ "/bin/test", "-d", dir })
-  if not exists or not exists.ok then
-    return {}
-  end
+  local listing
+  if platform.windows then
+    listing = table.concat(platform.list(dir, "*"), "\0")
+  else
+    local exists = rex.exec({ "/bin/test", "-d", dir })
+    if not exists or not exists.ok then
+      return {}
+    end
 
-  local listing = store.exec({
-    "/usr/bin/find",
-    dir,
-    "-maxdepth",
-    "1",
-    "-type",
-    "f",
-    "(",
-    "-name",
-    "*.json",
-    "-o",
-    "-name",
-    "*.history.txt",
-    ")",
-    "-print0",
-  })
+    listing = store.exec({
+      "/usr/bin/find",
+      dir,
+      "-maxdepth",
+      "1",
+      "-type",
+      "f",
+      "(",
+      "-name",
+      "*.json",
+      "-o",
+      "-name",
+      "*.history.txt",
+      ")",
+      "-print0",
+    })
+  end
   local files, json = {}, {}
   for _, path in ipairs(util.split_nul(listing)) do
     files[path] = true

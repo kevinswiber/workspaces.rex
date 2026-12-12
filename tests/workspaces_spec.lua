@@ -183,10 +183,24 @@ check("bash history round trip", function()
   assert(entries[3].command == "multi\nline" and entries[4].command == "newest" and entries[4].time == 100)
 end)
 
-check("foreground shell is idle only at a fish, zsh, or bash prompt", function()
+check("PowerShell history round trips multiline commands and CRLF files", function()
+  local text = capture.format_history("powershell", { "Get-Date", "one\ntwo" }, 100)
+  assert(text == "one`\ntwo\nGet-Date\n")
+  local entries = capture.parse_history("powershell", (text:gsub("\n", "\r\n")))
+  assert(#entries == 2 and entries[1].command == "one\ntwo" and entries[2].command == "Get-Date")
+end)
+
+check("PowerShell resume uses literal paths and quotes environment values", function()
+  local text = shells.resume_text("powershell", "C:/Sam's [app]", { TEST = "it's here" }, "Get-Date")
+  assert(text:find("Set-Location -ErrorAction Stop -LiteralPath 'C:/Sam''s [app]'", 1, true))
+  assert(text:find("$env:TEST -ceq 'it''s here'", 1, true))
+end)
+
+check("foreground shell recognizes supported shell names", function()
   local function fg(name)
     return { foreground = { name = name, pid = 1 } }
   end
+  assert(shells.foreground_shell(fg("C:\\Program Files\\PowerShell\\7\\pwsh.exe")) == "powershell")
   assert(shells.foreground_shell(fg("fish")) == "fish" and shells.foreground_shell(fg("-zsh")) == "zsh")
   assert(shells.foreground_shell(fg("/opt/homebrew/bin/bash")) == "bash")
   assert(shells.foreground_shell(fg("sleep")) == nil and shells.foreground_shell(fg("fishy")) == nil)

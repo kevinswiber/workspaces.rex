@@ -4,21 +4,21 @@ A [Rex](https://www.superlogical.com/rex/docs) plugin that opens sessions from w
 
 A workspace is a JSON file that describes a Rex session: its tabs, splits, and floating panes, the shell they run, a working directory, a startup command, commands to run once in particular panes, services to restart after a server restart, and whether the session uses its own shell history. Run **Open Workspace…** from the command palette and pick a file. The plugin opens a new session named after the workspace's `title`.
 
-It works with fish, zsh, and bash panes. Per-pane behavior (history switching, startup, pane commands) comes from small shell hooks that ship with the plugin.
+It works with PowerShell 7 on Windows and fish, zsh, and bash on macOS. Per-pane behavior (history switching, startup, pane commands) comes from small shell hooks that ship with the plugin.
 
-**Use a local Mac pane for workspace actions.** When Rex reports that the focused session belongs to another server, the plugin asks you to focus a local pane. This keeps Mac paths and shell commands off the remote host and prevents cleanup from checking local history against the remote session list.
+**Use a local pane for workspace actions.** When Rex reports that the focused session belongs to another server, the plugin asks you to focus a local pane. This keeps local paths and shell commands off the remote host and prevents cleanup from checking local history against the remote session list.
 
 ## Requirements
 
-- macOS. The plugin calls `lockf`, `lsof`, and `uuidgen` from the base system.
+- Windows with PowerShell 7, PSReadLine and the NetTCPIP module for service recovery, or macOS with `lockf`, `lsof`, and `uuidgen`.
 - [Rex](https://www.superlogical.com/rex/docs).
 - [clutch.rex](https://github.com/kevinswiber/clutch.rex), or a manual `require("workspaces").setup(opts)` in your `init.lua`, plus clutch.rex's shell hook loaders.
-- `jq` on the PATH of the shells in workspace panes. The hooks use it.
-- At least one of fish, zsh, or bash. Bash 5 is best-effort (see [Shells](#shells)).
+- On macOS, `jq` on the PATH of the shells in workspace panes. The hooks use it.
+- On macOS, at least one of fish, zsh, or bash. Bash 5 is best-effort (see [Shells](#shells)).
 
 ## Quick start
 
-Create `~/.config/rex/workspaces/dev.json`:
+Create `%APPDATA%\rex\workspaces\dev.json` on Windows or `~/.config/rex/workspaces/dev.json` on macOS.
 
 ```json
 {
@@ -46,6 +46,16 @@ Open the command palette, run **Open Workspace…**, and choose `dev`. Or run `r
 A file with no `windows` opens one tab with one pane, so `{ "cwd": "~/src/my-project" }` is a valid workspace.
 
 ## Installation
+
+### Windows
+
+Use the plugin spec with `opts = {}`. PowerShell 7 is the default Windows shell. Run **Plugins: Sync**, review the PowerShell hook, and approve it in **Plugins: Shell Hooks**. Copy the PowerShell loader line from **Overview and Setup** into your PowerShell 7 `$PROFILE` after your prompt and PSReadLine settings. Open a fresh pane. To verify the hook, run `Get-Command Start-RexWorkspacePane`.
+
+Use `~/src/project`, `C:/src/project`, or escaped backslashes in JSON. Write commands in PowerShell syntax. The hook uses the current PSReadLine history path when returning to shared history. For `history.inherit`, set `opts.shared_history` if you customized the default ConsoleHost history path. PSReadLine files store commands without timestamps, so the history picker cannot distinguish inherited commands by time. A profile that disables history saving with `SaveNothing` keeps that setting.
+
+Workspace state and isolated history inherit permissions under `%LOCALAPPDATA%\rex\state\workspaces`. Keep that directory private. A watcher uses an exclusive file handle and the local Rex named pipe for cleanup. Service recovery checks TCP listeners with `Get-NetTCPConnection`. Use a process name such as `node` or `node.exe`.
+
+### macOS
 
 Add a spec in `~/.config/rex/plugins/workspaces.lua`:
 
@@ -77,6 +87,7 @@ Panes that were open before you approved a hook need a fresh shell. A workspace 
 
 Workspace panes start the shell normally and pass what the pane needs in `REXWS_` environment variables: the history key, the startup command, the pane commands, and, during a reload, the marker to wait for. A small bootstrap checks that the hook loaded and lets it act on them before the first prompt:
 
+- PowerShell: `pwsh.exe -NoExit -Command` loads the profile and calls the approved hook. With `exit_with_startup`, the pane exits when the command finishes.
 - fish: `fish --init-command`, which runs after your config.
 - zsh: a login `zsh` with `ZDOTDIR` set to `shell/bootstrap/zsh`. Its `.zshenv` restores your `ZDOTDIR` and sources your `.zshenv`, so the rest of your startup files load as usual. The startup command runs inside a function, so `typeset` and `local` in it stay local. Use `export` or `typeset -g`.
 - bash: `bash --rcfile shell/bootstrap/bash/bashrc -i`. A login bash ignores `--rcfile`, so the bootstrap reads `/etc/profile` and the first of `~/.bash_profile`, `~/.bash_login`, and `~/.profile` itself, then `~/.bashrc` if those didn't load the hook.
@@ -89,8 +100,9 @@ Pass these in `opts`.
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `dir` | `~/.config/rex/workspaces` (honors `XDG_CONFIG_HOME`) | Directory of workspace files. Only `*.json` files directly in it are read. |
-| `shell` | Your login shell (`$SHELL`) if it is fish, zsh, or bash; otherwise fish | Shell for workspace panes. A workspace's `shell` field overrides it. |
+| `dir` | `%APPDATA%\rex\workspaces` on Windows, `~/.config/rex/workspaces` (honors `XDG_CONFIG_HOME`) | Directory of workspace files. Only `*.json` files directly in it are read. |
+| `powershell` | `pwsh.exe` | PowerShell 7 executable on Windows. |
+| `shell` | `powershell` on Windows. On macOS, your login shell (`$SHELL`) if it is fish, zsh, or bash; otherwise fish | Shell for workspace panes. A workspace's `shell` field overrides it. |
 | `fish`, `zsh`, `bash` | Found in the Homebrew and system locations, then on the login `PATH` | Path to each shell's executable. |
 | `rex_cli` | The CLI inside `/Applications/Rex.app`, then `rex` on the login `PATH` | Rex CLI that runs the cleanup watcher. |
 
@@ -104,7 +116,7 @@ A workspace's name is its file name without `.json`. If any file in the director
 | --- | --- | --- | --- |
 | `title` | string | The file name | Label of the Rex session, and the name shown in the picker. |
 | `cwd` | string | `~` | Working directory for panes. Must be absolute or start with `~/`. |
-| `shell` | `"fish"`, `"zsh"`, or `"bash"` | The plugin's `shell` option | Shell for this workspace's panes. The startup command, pane commands, resume commands, and seeded history are written in this shell's syntax. |
+| `shell` | `"powershell"` on Windows, `"fish"`, `"zsh"`, or `"bash"` | The plugin's `shell` option | Shell for this workspace's panes. The startup command, pane commands, resume commands, and seeded history are written in this shell's syntax. |
 | `startup` | string | none | Command run in the first pane, and in any pane listed in `pane_commands`. Runs from `cwd`. |
 | `exit_with_startup` | boolean | `false` | Run `startup` in place of the pane's shell (the shell is replaced with `exec`) instead of typing it into one. Requires `startup`. |
 | `startup_in_new_panes` | boolean | `false` | Also run `startup` in interactive tabs and splits opened after the workspace opens. Requires `startup`. |
@@ -221,14 +233,15 @@ Every action is in the command palette under the **Workspace** category and runs
 
 ## Shells
 
-- fish and zsh are the primary targets.
+- Windows uses PowerShell 7 and PSReadLine. The hook follows history changes at the next prompt.
+- fish and zsh are the primary macOS targets.
 - bash 5 works on a best-effort basis. It is tested less, and bash 3.2 (macOS's `/bin/bash`) splits multiline history entries. Set the plugin's `bash` option to a newer bash if you use bash workspaces.
 
 Set `shell` in a workspace file, or the plugin's `shell` option, to choose which one panes run. If the shell's executable can't be found, opening the workspace fails with a message naming the option to set.
 
 ## State and cleanup
 
-Session records and history markers live in `${XDG_STATE_HOME:-~/.local/state}/rex/workspaces/`. Isolated histories live in fish's data directory (`${XDG_DATA_HOME:-~/.local/share}/fish`) for fish, and in the state directory's `history/` subdirectory for zsh and bash. All are named after the Rex session (`ws_<session>`). Join files live in the state directory's `joins/` subdirectory, one per joined pane, named after the pane's block ID and holding the joined session's `ws_<session>`. A background watcher removes a session's files, and the join files that point at it, when the session closes. **Preview Workspace History Cleanup** lists any left behind.
+On macOS, session records and history markers live in `${XDG_STATE_HOME:-~/.local/state}/rex/workspaces/`. Isolated histories live in fish's data directory (`${XDG_DATA_HOME:-~/.local/share}/fish`) for fish, and in the state directory's `history/` subdirectory for zsh and bash. All are named after the Rex session (`ws_<session>`). Join files live in the state directory's `joins/` subdirectory, one per joined pane, named after the pane's block ID and holding the joined session's `ws_<session>`. A background watcher removes a session's files, and the join files that point at it, when the session closes. **Preview Workspace History Cleanup** lists any left behind.
 
 A pane still using a closed session's isolated history, such as one that joined it, stops writing that history at once, so the deleted file stays deleted. A command typed before the pane's next prompt stays in memory only, and the prompt returns the pane to its own history. fish 4 does this through `fish_should_add_to_history`, wrapping your own definition if you have one. bash does it with an `EXIT` trap, which is skipped if the shell already has one.
 
@@ -236,11 +249,13 @@ A pane still using a closed session's isolated history, such as one that joined 
 
 - **Workspace files run shell commands.** `startup`, `pane_commands`, and `resume_services` commands are run by your shell, or typed into it, with your permissions. Treat a workspace file like a shell script, and only use files you trust. Seeded history is not run, but a seeded command is one Up away from running.
 - **Hooks act only in Rex panes.** Each hook returns at once unless the shell is interactive and inside a Rex pane (`REX_BLOCK` is set). Even then it changes behavior only in a session opened from a workspace, or in a pane you joined to one with **Join Workspace…**. Shells outside Rex, and other Rex sessions, are left alone.
-- **State is private.** Records, history markers, join files, and the `history/` and `joins/` subdirectories live under `${XDG_STATE_HOME:-~/.local/state}/rex/workspaces` with mode 700. The plugin and the zsh and bash hooks set that mode each time they use the directory. Isolated history files for zsh and bash, and join files, are mode 600. Isolated fish history is kept by fish in its own data directory, under fish's permissions.
+- **State permissions.** On macOS, records, history markers, join files, and the `history/` and `joins/` subdirectories live under `${XDG_STATE_HOME:-~/.local/state}/rex/workspaces` with mode 700. The plugin and the zsh and bash hooks set that mode each time they use the directory. Isolated history files for zsh and bash, and join files, are mode 600. Isolated fish history is kept by fish in its own data directory, under fish's permissions.
 - **Service resume types text into a pane.** It only types when the pane's foreground process is the workspace's shell. It can't see text already typed at the prompt, so clear the prompt first.
-- **Join and Leave press Enter in the pane.** Rex only sends it when the pane's foreground process is fish, zsh, or bash. It can't see a half-typed command at the prompt, and the Enter would run it, so clear the prompt first.
+- **Join and Leave press Enter in the pane.** Rex only sends it when the pane's foreground process is PowerShell, fish, zsh, or bash. It can't see a half-typed command at the prompt, and the Enter would run it, so clear the prompt first.
 
 ## Tests
+
+On Windows, run `pwsh -NoProfile -File tests/windows.ps1` with Rex on PATH. This starts a temporary server on a unique named pipe, loads the checkout hook in clean PowerShell panes and exercises layout, startup, service recovery, history switching, and cleanup. It does not edit your profile or Clutch approvals.
 
 The spec runs standalone, with a small stand-in for the parts of Rex's API it uses:
 
