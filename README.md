@@ -6,6 +6,8 @@ A workspace is a JSON file that describes a Rex session: its tabs, splits, and f
 
 It works with fish, zsh, and bash panes. Per-pane behavior (history switching, startup, pane commands) comes from small shell hooks that ship with the plugin.
 
+**Use a local Mac pane for workspace actions.** When Rex reports that the focused session belongs to another server, the plugin asks you to focus a local pane. This keeps Mac paths and shell commands off the remote host and prevents cleanup from checking local history against the remote session list.
+
 ## Requirements
 
 - macOS. The plugin calls `lockf`, `lsof`, and `uuidgen` from the base system.

@@ -1,7 +1,7 @@
 -- Minimal stand-ins for the parts of Rex's Lua API that the specs use, so they
 -- run under plain luajit or lua5.4. Under `rex do` the real API is used and
 -- install() does nothing. Written for Lua 5.1 syntax so GopherLua can load it.
-local M = {}
+local M = { actions = {} }
 
 local function shell_quote(value)
   return "'" .. tostring(value):gsub("'", "'\\''") .. "'"
@@ -283,7 +283,13 @@ function M.install()
     return false
   end
   ---@diagnostic disable-next-line: missing-fields
-  _G.rex = { exec = exec, json = { decode = decode, encode = encode } }
+  _G.rex = {
+    exec = exec,
+    json = { decode = decode, encode = encode },
+    action = function(spec)
+      M.actions[spec.name] = spec.run
+    end,
+  }
   return true
 end
 

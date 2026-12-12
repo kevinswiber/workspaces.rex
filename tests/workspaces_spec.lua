@@ -407,6 +407,45 @@ check("save history keeps the saved seed", function()
 end)
 
 if stubbed then
+  -- Exercise the registered handlers, including actions invoked by shell hooks.
+  local actions = stub.actions
+  require("workspaces").setup({ dir = dir, fish = "/test/fish", rex_cli = "/test/rex" })
+  ---@type table
+  local history = require("workspaces.history")
+  history.state, history.history, history.data = dir .. "/state", dir .. "/history", dir .. "/fish"
+  local cleanup = history.cleanup
+  local applied = {}
+  history.cleanup = function(apply)
+    applied[#applied + 1] = apply
+    return { "test-file" }
+  end
+
+  check("every workspace action rejects a remote session before doing work", function()
+    local total = 0
+    for name, action in pairs(actions) do
+      total = total + 1
+      local ctx = { server = "Windows", origin = "palette", session_id = "session:test", block_id = "block:test" }
+      local ok, err = pcall(action, ctx, {})
+      assert(not ok and tostring(err):find("local pane", 1, true), name .. " returned " .. tostring(err))
+    end
+    assert(total == 13)
+  end)
+  check("remote API cleanup cannot apply local deletions", function()
+    local ctx = { server = "other", origin = "api" }
+    local ok, err = pcall(actions.workspace_clean_history, ctx, { apply = true })
+    assert(not ok and tostring(err):find("local pane", 1, true))
+    assert(#applied == 0)
+  end)
+  check("local cleanup passes through arguments and results", function()
+    applied = {}
+    local preview = actions.workspace_clean_history({ origin = "palette" }, {})
+    local result = actions.workspace_clean_history({ origin = "api" }, { apply = true })
+    assert(not preview.applied and preview.files[1] == "test-file")
+    assert(result.applied and result.files[1] == "test-file")
+    assert(#applied == 2 and applied[1] == false and applied[2] == true)
+  end)
+  history.cleanup = cleanup
+
   check("stub rex.exec", function()
     local ok = assert(rex.exec({ "/bin/sh", "-c", 'printf "%s|" "$1"; echo oops >&2; exit 3', "sh", 'it\'s a "test"' }))
     assert(not ok.ok and ok.code == 3 and ok.stdout == 'it\'s a "test"|' and ok.stderr == "oops\n", ok.stdout)

@@ -224,13 +224,27 @@ local function change_workspace(id, run)
   return result
 end
 
+-- Rex runs the plugin here but routes session calls to the focused server.
+-- Keep local files, shell commands and history on the same side as the session.
+---@param spec RexAction
+local function local_action(spec)
+  local run = spec.run
+  spec.run = function(ctx, args)
+    if ctx.server ~= nil then
+      error("Workspaces require a local session. Focus a local pane and try again.", 0)
+    end
+    return run(ctx, args)
+  end
+  rex.action(spec)
+end
+
 -- Options: dir (workspace files), shell (the default shell: fish, zsh, or
 -- bash), fish, zsh, and bash (their paths), and rex_cli.
 function M.setup(opts)
   opts = opts or {}
   store.configure(opts)
 
-  rex.action({
+  local_action({
     name = "open_workspace",
     title = "Open Workspace…",
     category = "Workspace",
@@ -269,7 +283,7 @@ function M.setup(opts)
     end,
   })
 
-  rex.action({
+  local_action({
     name = "save_workspace_layout",
     title = "Save Layout to Workspace…",
     category = "Workspace",
@@ -286,7 +300,7 @@ function M.setup(opts)
     end,
   })
 
-  rex.action({
+  local_action({
     name = "save_workspace_history",
     title = "Save History to Workspace…",
     category = "Workspace",
@@ -326,7 +340,7 @@ function M.setup(opts)
     end,
   })
 
-  rex.action({
+  local_action({
     name = "workspace_info",
     title = "Show Workspace",
     category = "Workspace",
@@ -353,7 +367,7 @@ function M.setup(opts)
     end,
   })
 
-  rex.action({
+  local_action({
     name = "workspace_join",
     title = "Join Workspace…",
     description = "Use a running workspace's history and startup in this pane.",
@@ -410,7 +424,7 @@ function M.setup(opts)
     end,
   })
 
-  rex.action({
+  local_action({
     name = "workspace_leave",
     title = "Leave Workspace",
     description = "Stop using a joined workspace in this pane.",
@@ -433,7 +447,7 @@ function M.setup(opts)
     end,
   })
 
-  rex.action({
+  local_action({
     name = "workspace_isolate_history",
     title = "Isolate Session History",
     description = "Use isolated shell history in this session.",
@@ -447,7 +461,7 @@ function M.setup(opts)
     end,
   })
 
-  rex.action({
+  local_action({
     name = "workspace_share_history",
     title = "Use Shared History",
     description = "Restore the panes' previous shell history in this session.",
@@ -460,7 +474,7 @@ function M.setup(opts)
     end,
   })
 
-  rex.action({
+  local_action({
     name = "reset_workspace_history",
     title = "Reset History from Workspace",
     description = "Seed fresh shell history from the original workspace. Open tabs and panes keep running.",
@@ -487,7 +501,7 @@ function M.setup(opts)
     end,
   })
 
-  rex.action({
+  local_action({
     name = "reload_workspace",
     title = "Reload Workspace…",
     description = "Replace this session's tabs with the workspace layout and rerun startup.",
@@ -570,7 +584,7 @@ function M.setup(opts)
     end,
   })
 
-  rex.action({
+  local_action({
     name = "resume_workspace_services",
     title = "Resume Workspace Services",
     description = "Restart missing workspace services in their existing panes.",
@@ -595,7 +609,7 @@ function M.setup(opts)
     end,
   })
 
-  rex.action({
+  local_action({
     name = "workspace_ensure_history_watcher",
     title = "Start Workspace History Cleanup Watcher",
     category = "Workspace",
@@ -606,7 +620,7 @@ function M.setup(opts)
     end,
   })
 
-  rex.action({
+  local_action({
     name = "workspace_clean_history",
     title = "Preview Workspace History Cleanup",
     category = "Workspace",
