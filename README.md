@@ -11,7 +11,7 @@ It works with PowerShell 7 on Windows and fish, zsh, and bash on macOS. Per-pane
 ## Requirements
 
 - Windows with PowerShell 7, PSReadLine and the Windows TCP CIM provider for service recovery, or macOS with `lockf`, `lsof`, and `uuidgen`.
-- [Rex](https://www.superlogical.com/rex/docs).
+- [Rex](https://www.superlogical.com/rex/docs). Service resume requires the terminal `input` method. Rex 1.0.1 lacks it. Windows CI uses 1.0.2-snapshot.3210.
 - [clutch.rex](https://github.com/kevinswiber/clutch.rex), or a manual `require("workspaces").setup(opts)` in your `init.lua`, plus clutch.rex's shell hook loaders.
 - On macOS, `jq` on the PATH of the shells in workspace panes. The hooks use it.
 - On macOS, at least one of fish, zsh, or bash. Bash 5 is best-effort (see [Shells](#shells)).
@@ -49,7 +49,7 @@ A file with no `windows` opens one tab with one pane, so `{ "cwd": "~/src/my-pro
 
 ### Windows
 
-Use the plugin spec with `opts = {}`. PowerShell 7 is the default Windows shell. Run **Plugins: Sync**, review the PowerShell hook, and approve it in **Plugins: Shell Hooks**. Copy the PowerShell loader line from **Overview and Setup** into your PowerShell 7 `$PROFILE` after your prompt and PSReadLine settings. Load the hook last if your theme replaces `prompt`. After changing the theme, source the loader again. Open a fresh pane. To verify the hook, run `Get-Command Start-RexWorkspacePane`.
+Use the plugin spec with `opts = {}`. PowerShell 7 is the default Windows shell. Run **Plugins: Sync**, review the PowerShell hook, and approve it in **Plugins: Shell Hooks**. Copy the PowerShell loader line from **Overview and Setup** into your PowerShell 7 `$PROFILE` after your prompt and PSReadLine settings. Load the hook last if your theme replaces `prompt`. You can reload your profile with `. $PROFILE` even when tools such as zoxide or a Python virtual environment wrap the prompt. Open a fresh pane. To verify the hook, run `Get-Command Start-RexWorkspacePane`.
 
 Use `~/src/project`, `C:/src/project`, or escaped backslashes in JSON. Write commands in PowerShell syntax. The hook uses the current PSReadLine history path when returning to shared history. For `history.inherit`, set `opts.shared_history` if you customized the default ConsoleHost history path. PSReadLine files have no timestamps. The history picker uses entry counts to group inherited and seeded commands. Editing or truncating that file can change these groups. A profile that disables history saving with `SaveNothing` keeps that setting.
 
@@ -273,7 +273,7 @@ It also runs inside Rex, against the real API:
 rex do tests/workspaces_spec.lua
 ```
 
-Windows CI parses the PowerShell scripts and runs `tests/windows_hook.ps1`. The live integration test also runs when the runner has Rex installed. Linux CI runs the standalone spec under LuaJIT and Lua 5.4 and checks the Unix hooks and bootstrap files with `fish -n`, `zsh -n`, and `bash -n`.
+Windows CI parses the PowerShell scripts and runs `tests/windows_hook.ps1`. The Windows job downloads a pinned Rex server ZIP, verifies its SHA-256 checksum, then runs `tests/windows.ps1` on a scratch server. Linux CI runs the standalone spec under LuaJIT and Lua 5.4 and checks the Unix hooks and bootstrap files with `fish -n`, `zsh -n`, and `bash -n`.
 
 ### Rex API types
 

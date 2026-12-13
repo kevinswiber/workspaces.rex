@@ -1,17 +1,52 @@
 # Dot-sourced through Clutch after the user's prompt and PSReadLine setup.
 if (!$env:REX_BLOCK -or !$IsWindows -or $PSVersionTable.PSVersion.Major -lt 7) { return }
-# A profile reload can replace the prompt after the hook has been installed.
+# Capture the previous prompt in each wrapper, rather than changing a
+# shared pointer. A theme or virtual environment can retain the old wrapper
+# and call it again after a profile reload. Only the outer call should sync.
+function global:Install-RexWorkspacePrompt {
+    $previousPrompt = (Get-Item Function:prompt).ScriptBlock
+    if ($previousPrompt -eq $global:RexWorkspace.Wrapper) { return }
+    $wrapper = {
+        $ok = $?
+        $outermost = !$global:RexWorkspace.InPrompt
+        try {
+            if ($outermost) {
+                $global:RexWorkspace.InPrompt = $true
+                $previousExit = $global:LASTEXITCODE
+                try { Sync-RexWorkspace } catch { Write-Warning $_ }
+                $global:RexWorkspace.Ready = $true
+                $global:LASTEXITCODE = $previousExit
+                if ($global:RexWorkspace.ReadLine) { return ' ' }
+            }
+            if (!$ok) { Write-Error '' -ErrorAction Ignore }
+            & $previousPrompt
+        } finally {
+            if ($outermost) { $global:RexWorkspace.InPrompt = $false }
+        }
+    }.GetNewClosure()
+    $global:RexWorkspace.Wrapper = $wrapper
+    Set-Item Function:global:prompt $wrapper
+}
+
 if (Get-Variable RexWorkspace -Scope Global -ErrorAction Ignore) {
-    if ((Get-Item Function:prompt).ScriptBlock -ne $global:RexWorkspace.Wrapper) {
-        $global:RexWorkspace.Prompt = (Get-Item Function:prompt).ScriptBlock
-        Set-Item Function:global:prompt $global:RexWorkspace.Wrapper
-    }
+    Install-RexWorkspacePrompt
     return
+}
+
+# A hook loaded at an existing prompt needs to reload history on its first
+# switch. During profile startup the line editor has no history buffer yet.
+function global:Test-RexHistoryReady {
+    if (Get-History -Count 1) { return $true }
+    if (!(Get-Module PSReadLine)) { return $false }
+    $type = [Microsoft.PowerShell.PSConsoleReadLine]
+    $instance = $type.GetField('_singleton', 'NonPublic,Static')
+    $history = $type.GetField('_history', 'NonPublic,Instance')
+    return $instance -and $history -and $null -ne $history.GetValue($instance.GetValue($null))
 }
 
 $global:RexWorkspace = @{
     State = Join-Path $env:LOCALAPPDATA 'rex/state/workspaces'
-    Prompt = (Get-Item Function:prompt).ScriptBlock
+    Ready = Test-RexHistoryReady
     NewPane = $env:REX_BLOCK -ne $env:REXWS_SEEN_BLOCK -and !$env:REXWS_PANE
     Join = 'joins/' + ($env:REX_BLOCK -replace '[^a-zA-Z0-9_-]', '_')
 }
@@ -134,20 +169,12 @@ function global:Sync-RexWorkspace {
     if ($ws.Joined -and !$joined) { Write-Host 'Left the workspace.' }
     $ws.Joined = $joined
     $ws.NewPane = $false
-    # The first interactive child in the same pane can claim the commands.
-    # Other child processes never receive them through the prompt.
     if ($env:REXWS_TRANSFER) {
-        $transfer = $env:REXWS_TRANSFER | ConvertFrom-Json
-        $env:REXWS_TRANSFER = $null
-        if ($transfer.block -eq $env:REX_BLOCK -and $transfer.name -match '^rexws-[a-f0-9]{32}$') {
-            $claim = [Threading.Semaphore]::OpenExisting($transfer.name)
-            try {
-                if ($claim.WaitOne(0)) {
-                    $ws.Pending = @{ commands = $transfer.commands }
-                    Request-RexWorkspaceStartup
-                    return
-                }
-            } finally { $claim.Dispose() }
+        $commands = Receive-RexWorkspaceCommands
+        if ($commands) {
+            $ws.Pending = @{ commands = @($commands) }
+            Request-RexWorkspaceStartup
+            return
         }
     }
     if (!$start -or ![IO.File]::Exists("$marker.json")) { return }
@@ -189,9 +216,43 @@ function global:Write-RexWorkspaceStatus($State, $Message) {
     [Console]::Write(([char]27).ToString() + "]7501;id=rex-workspace/pane-commands:state=${State}:app=rex-workspace:msg=$encoded" + [char]7)
 }
 
-# The bootstrap dot-sources this function in the interactive scope.
-function global:Start-RexWorkspacePane {
-    if (!$env:REXWS_PANE -and !$global:RexWorkspace.Pending) { return }
+# Pass only a random name to descendants. The payload lives in a named,
+# pagefile-backed mapping until startup finishes. A semaphore lets just one
+# interactive shell in this pane claim the commands.
+function global:Send-RexWorkspaceCommands($Pane) {
+    $name = 'rexws-' + [guid]::NewGuid().ToString('N')
+    $payload = @{ block = $env:REX_BLOCK; commands = $Pane.Commands } | ConvertTo-Json -Compress
+    $size = [Text.Encoding]::UTF8.GetByteCount($payload) + 5
+    $Pane.Map = [IO.MemoryMappedFiles.MemoryMappedFile]::CreateNew($name, $size)
+    $writer = [IO.BinaryWriter]::new($Pane.Map.CreateViewStream())
+    try { $writer.Write([string]$payload) } finally { $writer.Dispose() }
+    $Pane.Claim = [Threading.Semaphore]::new(1, 1, "$name-claim")
+    $env:REXWS_TRANSFER = $name
+}
+
+function global:Receive-RexWorkspaceCommands {
+    $name = $env:REXWS_TRANSFER
+    $env:REXWS_TRANSFER = $null
+    if ($name -cnotmatch '^rexws-[a-f0-9]{32}$') { return }
+    $map = $reader = $claim = $null
+    try {
+        $map = [IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting($name, 'Read')
+        $reader = [IO.BinaryReader]::new($map.CreateViewStream(0, 0, 'Read'))
+        $payload = $reader.ReadString() | ConvertFrom-Json
+        if ($payload.block -ne $env:REX_BLOCK) { return }
+        $claim = [Threading.Semaphore]::OpenExisting("$name-claim")
+        if ($claim.WaitOne(0)) { return $payload.commands }
+    } catch [IO.FileNotFoundException], [Threading.WaitHandleCannotBeOpenedException] {
+        # The parent finished before this descendant reached its first prompt.
+        return
+    } finally {
+        if ($reader) { $reader.Dispose() }
+        if ($map) { $map.Dispose() }
+        if ($claim) { $claim.Dispose() }
+    }
+}
+
+function global:Initialize-RexWorkspacePane {
     $rexPane = @{
         Key = $env:REXWS_HISTORY
         Wait = $env:REXWS_WAIT
@@ -229,63 +290,67 @@ function global:Start-RexWorkspacePane {
         Write-Error $_
         exit 1
     }
+    $global:RexWorkspace.Pane = $rexPane
+}
+
+# Only user code needs to run in the caller's scope. Keep execution state
+# on the hook object so startup can freely define variables in that scope.
+function global:Start-RexWorkspacePane {
+    if (!$env:REXWS_PANE -and !$global:RexWorkspace.Pending) { return }
+    Initialize-RexWorkspacePane
     # The dot-source operation itself resets $?. Capture the command's result
     # inside the same script, on a new line in case it ends in a comment.
-    $rexPane.Capture = [Environment]::NewLine + '$rexPane.Success = $?'
-    $rexPane.ExitCode = 1
+    $global:RexWorkspace.Pane.Capture = [Environment]::NewLine + '$global:RexWorkspace.Pane.Success = $?'
+    $global:RexWorkspace.Pane.ExitCode = 1
     try {
-        if ($rexPane.Directory) { Set-Location -LiteralPath $rexPane.Directory -ErrorAction Stop }
-        if ($rexPane.Startup) {
+        if ($global:RexWorkspace.Pane.Directory) { Set-Location -LiteralPath $global:RexWorkspace.Pane.Directory -ErrorAction Stop }
+        if ($global:RexWorkspace.Pane.Startup) {
             $global:LASTEXITCODE = 0
-            if ($rexPane.Handoff -and $rexPane.Commands.Count) {
-                # Let one interactive child claim the commands. Otherwise run
-                # them here after the startup succeeds.
-                $transferName = 'rexws-' + [guid]::NewGuid().ToString('N')
-                $rexPane.Claim = [Threading.Semaphore]::new(1, 1, $transferName)
-                $env:REXWS_TRANSFER = @{
-                    name = $transferName
-                    commands = $rexPane.Commands
-                    block = $env:REX_BLOCK
-                } | ConvertTo-Json -Compress
-            }
             try {
-                . ([scriptblock]::Create($rexPane.Startup + $rexPane.Capture))
+                if ($global:RexWorkspace.Pane.Handoff -and $global:RexWorkspace.Pane.Commands.Count) {
+                    Send-RexWorkspaceCommands $global:RexWorkspace.Pane
+                }
+                . ([scriptblock]::Create($global:RexWorkspace.Pane.Startup + $global:RexWorkspace.Pane.Capture))
             } finally {
-                if ($rexPane.Claim) {
+                if ($global:RexWorkspace.Pane.Map) { $global:RexWorkspace.Pane.Map.Dispose() }
+                if ($global:RexWorkspace.Pane.Claim) {
                     $env:REXWS_TRANSFER = $null
-                    if (!$rexPane.Claim.WaitOne(0)) { $rexPane.Commands = @() }
-                    $rexPane.Claim.Dispose()
+                    if (!$global:RexWorkspace.Pane.Claim.WaitOne(0)) { $global:RexWorkspace.Pane.Commands = @() }
+                    $global:RexWorkspace.Pane.Claim.Dispose()
                 }
             }
-            if (!$rexPane.Success) {
-                if ($global:LASTEXITCODE) { $rexPane.ExitCode = $global:LASTEXITCODE }
-                throw "Workspace startup failed (exit $($rexPane.ExitCode))."
+            if (!$global:RexWorkspace.Pane.Success) {
+                if ($global:LASTEXITCODE) { $global:RexWorkspace.Pane.ExitCode = $global:LASTEXITCODE }
+                throw "Workspace startup failed (exit $($global:RexWorkspace.Pane.ExitCode))."
             }
         }
-        if ($rexPane.Commands.Count) {
-            $rexPane.Working = $true
+        if ($global:RexWorkspace.Pane.Commands.Count) {
+            $global:RexWorkspace.Pane.Working = $true
             Write-RexWorkspaceStatus working 'Running workspace pane commands'
-            foreach ($rexCommand in $rexPane.Commands) {
-                Write-Host "+ $rexCommand"
-                $rexPane.Success = $false
+            $global:RexWorkspace.Pane.Index = 0
+            while ($global:RexWorkspace.Pane.Index -lt $global:RexWorkspace.Pane.Commands.Count) {
+                $global:RexWorkspace.Pane.Command = $global:RexWorkspace.Pane.Commands[$global:RexWorkspace.Pane.Index++]
+                Write-Host "+ $($global:RexWorkspace.Pane.Command)"
+                $global:RexWorkspace.Pane.Success = $false
                 $global:LASTEXITCODE = 0
-                . ([scriptblock]::Create($rexCommand + $rexPane.Capture))
-                if (!$rexPane.Success) {
-                    if ($global:LASTEXITCODE) { $rexPane.ExitCode = $global:LASTEXITCODE }
-                    throw "Workspace pane command failed (exit $($rexPane.ExitCode))."
+                . ([scriptblock]::Create($global:RexWorkspace.Pane.Command + $global:RexWorkspace.Pane.Capture))
+                if (!$global:RexWorkspace.Pane.Success) {
+                    if ($global:LASTEXITCODE) { $global:RexWorkspace.Pane.ExitCode = $global:LASTEXITCODE }
+                    throw "Workspace pane command failed (exit $($global:RexWorkspace.Pane.ExitCode))."
                 }
             }
-            $rexPane.Working = $false
+            $global:RexWorkspace.Pane.Working = $false
             Write-RexWorkspaceStatus done 'Workspace pane commands finished'
         }
-        if ($rexPane.Handoff) { exit 0 }
+        if ($global:RexWorkspace.Pane.Handoff) { exit 0 }
     } catch {
-        $rexPane.Working = $false
+        $global:RexWorkspace.Pane.Working = $false
         Write-RexWorkspaceStatus error $_.Exception.Message
         Write-Error $_ -ErrorAction Continue
-        if ($rexPane.Handoff) { exit $rexPane.ExitCode }
+        if ($global:RexWorkspace.Pane.Handoff) { exit $global:RexWorkspace.Pane.ExitCode }
     } finally {
-        if ($rexPane.Working) { Write-RexWorkspaceStatus clear '' }
+        if ($global:RexWorkspace.Pane.Working) { Write-RexWorkspaceStatus clear '' }
+        $global:RexWorkspace.Pane = $null
     }
 }
 
@@ -313,13 +378,4 @@ function global:Initialize-RexHistoryHandler {
     $ws.HandlerInstalled = $true
 }
 
-function global:prompt {
-    $ok = $?
-    $previousExit = $global:LASTEXITCODE
-    try { Sync-RexWorkspace } catch { Write-Warning $_ }
-    $global:RexWorkspace.Ready = $true
-    $global:LASTEXITCODE = $previousExit
-    if (!$ok) { Write-Error '' -ErrorAction Ignore }
-    & $global:RexWorkspace.Prompt
-}
-$global:RexWorkspace.Wrapper = (Get-Item Function:prompt).ScriptBlock
+Install-RexWorkspacePrompt

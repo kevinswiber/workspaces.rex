@@ -33,4 +33,27 @@ Test-Bootstrap 'cmd /c exit 3 # trailing comment' @('Write-Host unreachable') 3 
 Test-Bootstrap 'Get-Item Env:REXWS_MISSING_TEST_VARIABLE -ErrorAction SilentlyContinue' @('Write-Host unreachable') 1 'startup failed' 'unreachable'
 Test-Bootstrap '$x = 1' @('cmd /c exit 4','Write-Host unreachable') 4 'state=error' 'unreachable'
 Test-Bootstrap '$x = 42' @('Write-Host "value=$x"') 0 'value=42' 'state=error'
+Test-Bootstrap '$rexPane = "mine"; $i = 23' @('Write-Host "$rexPane-$i"') 0 'mine-23' 'state=error'
+Test-Bootstrap '$rexPane = 1; cmd /c exit 7' @('Write-Host unreachable') 7 'exit 7' 'unreachable'
+$transfer = @'
+if ($env:REXWS_TRANSFER -cnotmatch '^rexws-[a-f0-9]{32}$') { throw 'Unexpected transfer token' }
+pwsh.exe -NoProfile -NonInteractive -Command '. $env:REXWS_TEST_HOOK; $commands = Receive-RexWorkspaceCommands; if ($commands -eq "Write-Host unreachable" -and !$env:REXWS_TRANSFER) { "claimed" } else { exit 2 }'
+'@
+Test-Bootstrap $transfer @('Write-Host unreachable') 0 'claimed' 'unreachable'
+# The subprocess timeout also catches a prompt cycle before it hangs CI.
+$reload = @'
+$global:syncCount = 0
+function global:Sync-RexWorkspace { $global:syncCount++ }
+$global:oldPrompt = (Get-Item Function:prompt).ScriptBlock
+function global:prompt { "outer-" + (& $global:oldPrompt) }
+. $env:REXWS_TEST_HOOK
+Copy-Item Function:prompt Function:_OLD_VIRTUAL_PROMPT
+function global:prompt { "venv-" + (_OLD_VIRTUAL_PROMPT) }
+. $env:REXWS_TEST_HOOK
+. $env:REXWS_TEST_HOOK
+$output = prompt
+if ($syncCount -ne 1 -or $output -notlike 'venv-outer-*') { throw 'Unexpected prompt chain' }
+Write-Host 'synced once'
+'@
+Test-Bootstrap $reload @() 0 'synced once' 'state=error'
 'PASS PowerShell workspace hook'

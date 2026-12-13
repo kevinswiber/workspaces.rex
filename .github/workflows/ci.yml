@@ -21,14 +21,18 @@ jobs:
       - name: Test startup and command failures
         shell: pwsh
         run: ./tests/windows_hook.ps1
-      - name: Exercise live panes when Rex is installed
+      - name: Test live panes with Rex 1.0.2-snapshot.3210
         shell: pwsh
         run: |
-          if (Get-Command rex.exe -ErrorAction SilentlyContinue) {
-            ./tests/windows.ps1
-          } else {
-            Write-Host 'Rex is unavailable. Skipping live terminal tests.'
-          }
+          $url = 'https://blob.superlogical.com/download/rex/snapshot/4c71b22f5fee519e8f238cf1d195684ba31fd74a/rex-windows-amd64.zip'
+          $sha256 = '36E2D7C7010261EF451C77BFE02936DAEEAF3478A20AEAF0956EAF479D973C9C'
+          $zip = Join-Path $env:RUNNER_TEMP rex.zip
+          Invoke-WebRequest $url -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ne $sha256) { throw 'Rex archive checksum mismatch' }
+          $bin = Join-Path $env:RUNNER_TEMP rex
+          Expand-Archive $zip $bin
+          $env:PATH = "$bin;$env:PATH"
+          pwsh -NoProfile -File tests/windows.ps1
 
   test:
     runs-on: ubuntu-latest

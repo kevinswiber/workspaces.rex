@@ -23,12 +23,19 @@ end
 -- Pass paths as data. Only constant scripts are evaluated by PowerShell.
 M.pwsh = "pwsh.exe"
 function M.run(script, path, other)
-  local result, err = rex.exec(
-    { M.pwsh, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; " .. script },
-    { timeout = 8, env = { REXWS_PATH = path, REXWS_OTHER = other } }
-  )
+  local result, err = rex.exec({
+    M.pwsh,
+    "-NoLogo",
+    "-NoProfile",
+    "-NonInteractive",
+    "-Command",
+    "$ErrorActionPreference='Stop'; try {\n"
+      .. script
+      .. "\n} catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }",
+  }, { timeout = 8, env = { REXWS_PATH = path, REXWS_OTHER = other } })
   if not result or not result.ok then
-    error(err or (result and result.stderr) or "PowerShell 7 is required", 0)
+    local message = result and result.stderr and result.stderr:gsub("[\r\n]+$", "")
+    error(message and message ~= "" and message or err or "PowerShell 7 is required", 0)
   end
   return (result.stdout:gsub("[\r\n]+$", ""))
 end
@@ -53,6 +60,18 @@ function M.directory(path)
   local result = rex.exec({ "/bin/test", "-d", path })
   return result and result.ok
 end
+-- GopherLua doesn't expose Windows error codes. Only a missing file or
+-- parent is optional. Preserve access and sharing errors for the caller.
+function M.missing(path)
+  return M.run(
+    [[
+    try { [void][IO.File]::GetAttributes($env:REXWS_PATH) }
+    catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { 'missing' }
+  ]],
+    path
+  ) == "missing"
+end
+
 function M.file(path)
   if M.windows then
     local file = io.open(path, "r")
@@ -149,8 +168,7 @@ function M.remove(store, path)
   if not M.windows then
     return store.exec({ "/bin/rm", "-f", path })
   end
-  local ok, err = os.remove(path)
-  if ok or (err and err:find("cannot find", 1, true)) then
+  if os.remove(path) then
     return
   end
   M.run(

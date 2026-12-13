@@ -5,10 +5,11 @@ local util = require("workspaces.util")
 local function read_optional(path)
   local file, err = io.open(path, "r")
   if not file then
-    if platform.windows and err and err:find("cannot find", 1, true) then
-      return nil
-    end
-    if err and err:find("no such file or directory", 1, true) then
+    if platform.windows then
+      if platform.missing(path) then
+        return nil
+      end
+    elseif err and err:find("no such file or directory", 1, true) then
       return nil
     end
     error(err, 0)

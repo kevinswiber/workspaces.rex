@@ -77,6 +77,7 @@ try {
         & $cli --server $server --autostart=false server status 2>$null | Out-Null
         $LASTEXITCODE -eq 0
     }
+    Invoke-TestRex do "$PSScriptRoot/windows_locale.lua" | Out-Null
     $session = Invoke-TestRex do open_workspace workspace=test | ConvertFrom-Json
     $id = $session.session_id
     $marker = Join-Path $state ($id.Replace('session:', 'ws_').Replace('-', '_'))
@@ -89,7 +90,7 @@ try {
     if ($busy.services[0].status -notmatch 'in use') { throw "Unexpected port status $($busy.services[0].status)" }
     $listener.Stop()
     $resume = Invoke-TestRex do resume_workspace_services -s $id | ConvertFrom-Json
-    if ($resume.services[0].status -ne 'Resume command sent') { throw 'Resume failed' }
+    if ($resume.services[0].status -ne 'Resume command sent') { throw "Resume failed $($resume.services[0] | ConvertTo-Json -Compress)" }
     Wait-ForTest 'service command' { (Invoke-TestRex block capture -b $session.block_ids[0]) -match 'service-ready' }
     if ((Get-Content "$state/history/$before.powershell_history") -match 'rex-workspace-resume') { throw 'Resume entered history' }
     Invoke-TestRex do save_workspace_layout -s $id workspace=saved | Out-Null
@@ -119,6 +120,12 @@ try {
     $other = Invoke-TestRex do open_workspace workspace=saved | ConvertFrom-Json
     $block = $other.block_ids[0]
     Wait-ForTest 'second prompt' { (Invoke-TestRex block capture -b $block) -match 'PS .*' }
+    # Both kinds of wrapper capture the current Rex prompt before a profile reload.
+    Send-TestLine $block '$global:beforeZ = (Get-Item Function:prompt).ScriptBlock; function global:prompt { "z-" + (& $global:beforeZ) }; . ($env:REXWS_TEST_ROOT + "/shell/powershell/rex-workspaces.ps1")'
+    Wait-ForTest 'guarded wrapper' { (Invoke-TestRex block capture -b $block) -match '^z-PS ok=True>' }
+    Send-TestLine $block 'Copy-Item Function:prompt Function:_OLD_VIRTUAL_PROMPT; function global:prompt { "v-" + (_OLD_VIRTUAL_PROMPT) }; . ($env:REXWS_TEST_ROOT + "/shell/powershell/rex-workspaces.ps1")'
+    Wait-ForTest 'venv wrapper' { (Invoke-TestRex block capture -b $block) -match '^v-z-PS ok=True>' }
+    Send-TestLine $block 'Copy-Item Function:_OLD_VIRTUAL_PROMPT Function:prompt -Force; . ($env:REXWS_TEST_ROOT + "/shell/powershell/rex-workspaces.ps1")'
     Send-TestLine $block 'Get-Item C:\no-such-rex-workspace-item -ErrorAction SilentlyContinue'
     Wait-ForTest 'failed command prompt' { (Invoke-TestRex block capture -b $block) -match 'PS ok=False>' }
     Send-TestLine $block 'Write-Host own-command'
@@ -127,7 +134,7 @@ try {
     Wait-ForTest 'join' { (Invoke-TestRex block capture -b $block) -match 'Joined the workspace' }
     Wait-ForTest 'top-level join startup' {
         $screen = (Invoke-TestRex block capture -b $block) -join "`n"
-        $screen -match 'False\s*\nnative-ok\s*\nPS ok=True>'
+        $screen -match 'False\s*\nnative-ok\s*\nz-PS ok=True>'
     }
     Assert-Recall $block 'Get-Date'
     Send-TestLine $block 'Write-Host $scopeTest'
