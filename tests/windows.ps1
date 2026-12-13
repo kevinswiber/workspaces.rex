@@ -200,6 +200,16 @@ try {
     Assert-Recall $block 'Write-Host public-test'
     if ((Test-Path $resetPath) -or ((Get-Content $shared) -match 'after-close')) { throw 'Closed history was written' }
     Invoke-TestRex session kill $other.session_id
+    @{ cwd=$project; startup='Write-Host should-not-run' } | ConvertTo-Json | Set-Content "$files/nohook.json"
+    $missing = Invoke-TestRex do open_workspace workspace=nohook | ConvertFrom-Json
+    $pane = $missing.block_ids[0]
+    Wait-ForTest 'missing hook setup' {
+        $screen = (Invoke-TestRex block capture -b $pane) -join "`n"
+        $screen.Contains(". 'D:/Custom Root/shell/init.ps1'") -and
+            $screen.Contains('Get-Command Start-RexWorkspacePane') -and
+            $screen.Contains('Press Enter to close') -and !$screen.Contains('should-not-run')
+    }
+    Invoke-TestRex send-key -b $pane enter
     'PASS Windows workspace integration'
 } finally {
     if ($listener) { $listener.Stop() }

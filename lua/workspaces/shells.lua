@@ -47,8 +47,24 @@ function M.pane(store, shell, env)
   env.REXWS_SHELL = path
   if shell == "powershell" then
     local bootstrap = [[if (!(Get-Command Start-RexWorkspacePane -CommandType Function -ErrorAction SilentlyContinue)) {
-      Write-Error 'Load the approved workspaces.rex PowerShell hook through Clutch before opening workspace panes.'
-      Start-Sleep -Seconds 10
+      Write-Host 'The workspaces.rex PowerShell hook is not loaded.' -ForegroundColor Yellow
+      Write-Host '1. Review and approve workspaces.rex in Plugins: Shell Hooks.'
+      Write-Host '2. Add the loader once, after your prompt and PSReadLine settings in:'
+      Write-Host $PROFILE
+      $loader = $null
+      try {
+        $status = rex --autostart=false --timeout 5s do clutch_shell plugin=workspaces.rex --json 2>$null | ConvertFrom-Json -ErrorAction Stop
+        $loader = $status.snippets.powershell
+      } catch {}
+      if (!$loader) {
+        Write-Host 'Default path only. For a custom path use Overview and Setup.'
+        $loader = '. "$env:LOCALAPPDATA\rex\clutch\shell\init.ps1"'
+      }
+      Write-Host $loader
+      Write-Host '3. Open a fresh Rex PowerShell pane and verify with:'
+      Write-Host 'Get-Command Start-RexWorkspacePane'
+      Write-Host 'Then reopen the workspace.'
+      [void](Read-Host 'Press Enter to close this pane')
       exit 1
     }
     . Start-RexWorkspacePane]]
