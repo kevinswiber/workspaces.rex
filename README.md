@@ -4,7 +4,7 @@ A [Rex](https://www.superlogical.com/rex/docs) plugin that opens sessions from w
 
 A workspace is a JSON file that describes a Rex session: its tabs, splits, and floating panes, the shell they run, a working directory, a startup command, commands to run once in particular panes, services to restart after a server restart, and whether the session uses its own shell history. Run **Open Workspace…** from the command palette and pick a file. The plugin opens a new session named after the workspace's `title`.
 
-The primary shells are zsh and fish on macOS. Bash 5 support is best-effort. PowerShell 7 support on Windows is in alpha. Per-pane behavior (history switching, startup, pane commands) comes from small shell hooks that ship with the plugin.
+The primary shells are zsh and fish on macOS. Bash 5 support is best-effort. On Windows, workspace panes use PowerShell 7. Per-pane behavior (history switching, startup, pane commands) comes from small shell hooks that ship with the plugin.
 
 **Use a local pane for workspace actions.** When Rex reports that the focused session belongs to another server, the plugin asks you to focus a local pane. This keeps local paths and shell commands off the remote host and prevents cleanup from checking local history against the remote session list.
 
@@ -12,7 +12,7 @@ The primary shells are zsh and fish on macOS. Bash 5 support is best-effort. Pow
 
 - [Rex](https://www.superlogical.com/rex/docs) and [clutch.rex](https://github.com/kevinswiber/clutch.rex). For manual installation, call `require("workspaces").setup(opts)` in your Rex config and set up the shell hooks separately.
 - **macOS** with zsh or fish, plus `jq`, `lockf`, `lsof`, and `uuidgen` on your PATH. Bash 5 is best-effort. See [Shells](#shells).
-- **Windows (alpha)** requires PowerShell 7, PSReadLine and the Windows TCP CIM provider for service recovery.
+- **Windows** requires PowerShell 7, PSReadLine and the Windows TCP CIM provider for service recovery.
 
 Service resume requires the Rex terminal `input` method. Rex 1.0.1 lacks it. Windows CI uses 1.0.2-snapshot.3210.
 
@@ -31,7 +31,7 @@ Check `path:` for the [Rex config file](https://www.superlogical.com/rex/docs/cu
 | Platform | Default Rex config | Default workspace directory |
 | --- | --- | --- |
 | macOS | `~/.config/rex/init.lua` | `~/.config/rex/workspaces/` |
-| Windows (alpha) | `%APPDATA%\rex\init.lua` | `%APPDATA%\rex\workspaces` |
+| Windows | `%APPDATA%\rex\init.lua` | `%APPDATA%\rex\workspaces` |
 
 On macOS, `XDG_CONFIG_HOME` replaces `~/.config` in both defaults. Setting `REX_CONFIG` alone leaves the workspace directory unchanged. To keep your JSON files elsewhere, set `opts.dir`, for example `opts = { dir = "~/projects/workspaces" }`.
 
@@ -66,7 +66,7 @@ Open a new Rex pane. Run `type __rex_ws_pane_start >/dev/null && echo "Hook load
 #### Windows
 
 <details>
-<summary>PowerShell 7 setup (alpha)</summary>
+<summary>PowerShell 7 setup</summary>
 
 1. Run `$PROFILE` in a PowerShell 7 Rex pane to find your profile. Create the file if needed. If it sources another profile, edit the file that initializes your prompt.
 2. Add the PowerShell line from **Overview and Setup** once at the end of your profile, after PSReadLine and any prompt theme such as oh-my-posh. Keep the leading dot and space.
