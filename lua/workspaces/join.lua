@@ -4,6 +4,7 @@
 -- hooks read it at each prompt.
 local shells = require("workspaces.shells")
 local terminal = "com.superlogical.terminal"
+local platform = require("workspaces.platform")
 local M = {}
 
 -- The join file's name for a block. The hooks sanitize REX_BLOCK the same way:
@@ -93,11 +94,13 @@ function M.write(store, block_id, key)
   local pending = path .. ".tmp"
   local file = assert(io.open(pending, "w"))
   assert(file:close())
-  store.exec({ "/bin/chmod", "600", pending })
+  if not platform.windows then
+    store.exec({ "/bin/chmod", "600", pending })
+  end
   file = assert(io.open(pending, "w"))
   assert(file:write(key, "\n"))
   assert(file:close())
-  local ok, err = os.rename(pending, path)
+  local ok, err = platform.rename(pending, path)
   if not ok then
     os.remove(pending)
     error(err, 0)
@@ -117,7 +120,7 @@ function M.read(store, block_id)
 end
 
 function M.remove(store, block_id)
-  store.exec({ "/bin/rm", "-f", M.path(store, block_id) })
+  platform.remove(store, M.path(store, block_id))
 end
 
 -- Presses Enter in the pane when its shell is idle at a prompt, so a join or

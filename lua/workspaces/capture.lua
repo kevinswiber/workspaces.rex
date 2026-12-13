@@ -1,10 +1,15 @@
+local platform = require("workspaces.platform")
 local M = {}
 local util = require("workspaces.util")
 
 local function read_optional(path)
   local file, err = io.open(path, "r")
   if not file then
-    if err and err:find("no such file or directory", 1, true) then
+    if platform.windows then
+      if platform.missing(path) then
+        return nil
+      end
+    elseif err and err:find("no such file or directory", 1, true) then
       return nil
     end
     error(err, 0)
@@ -59,6 +64,17 @@ local function workspace_path(dir, name)
     type(name) == "string" and name ~= "" and not name:find("[/%c]"),
     "Use a workspace name without slashes or control characters"
   )
+  if platform.windows then
+    local stem = name:upper():match("^[^.]*")
+    assert(
+      not name:find('[\\:*?"<>|]')
+        and not name:match("[. ]$")
+        and not ({ CON = true, PRN = true, AUX = true, NUL = true })[stem]
+        and not stem:match("^COM%d$")
+        and not stem:match("^LPT%d$"),
+      "Invalid Windows workspace name"
+    )
+  end
   return dir .. "/" .. name .. ".json"
 end
 
@@ -82,21 +98,37 @@ function M.write(store, target)
   if not json then
     error(err, 0)
   end
-  store.exec({ "/bin/mkdir", "-p", target.dir })
-  local tmp = store.exec({ "/usr/bin/mktemp", target.dir .. "/.workspace.XXXXXX" }):gsub("\n$", "")
+  local tmp
+  if platform.windows then
+    tmp = platform.normalize(platform.run(
+      [[
+      [void][IO.Directory]::CreateDirectory($env:REXWS_PATH)
+      $path = [IO.Path]::Combine($env:REXWS_PATH,[IO.Path]::GetRandomFileName())
+      [IO.File]::Open($path,'CreateNew').Dispose()
+      $path]],
+      target.dir
+    ))
+  else
+    store.exec({ "/bin/mkdir", "-p", target.dir })
+    tmp = store.exec({ "/usr/bin/mktemp", target.dir .. "/.workspace.XXXXXX" }):gsub("\n$", "")
+  end
   local ok, write_err = pcall(function()
     local file = assert(io.open(tmp, "w"))
     local written, file_err = file:write(json, "\n")
     local closed, close_err = file:close()
     assert(written and closed, file_err or close_err)
     if target.original == nil then
-      store.exec({ "/bin/ln", tmp, target.path })
+      if platform.windows then
+        assert(platform.publish(tmp, target.path), "Workspace already exists")
+      else
+        store.exec({ "/bin/ln", tmp, target.path })
+      end
     else
       assert(
         read_optional(target.path) == target.original,
         "The workspace file changed while it was open. Try saving again."
       )
-      assert(os.rename(tmp, target.path))
+      assert(platform.rename(tmp, target.path))
     end
   end)
   os.remove(tmp)
@@ -171,7 +203,9 @@ end
 function M.format_entries(shell, entries)
   local lines = {}
   for _, entry in ipairs(entries) do
-    if shell == "zsh" then
+    if shell == "powershell" then
+      lines[#lines + 1] = entry.command:gsub("\r?\n", "`\n") .. "\n"
+    elseif shell == "zsh" then
       -- Extended history: ": <start>:<duration>;<command>", with each newline
       -- inside a command escaped by a backslash.
       lines[#lines + 1] = (": %d:0;%s\n"):format(entry.time, (metafy(entry.command):gsub("\n", "\\\n")))
@@ -192,11 +226,24 @@ function M.format_history(shell, commands, time)
   return M.format_entries(shell, entries)
 end
 
--- Parses a zsh or bash history file into entries, oldest first. Each entry has
+-- Parses a PowerShell, zsh or bash history file into entries, oldest first. Each entry has
 -- a command and, when the file records it, a time.
 function M.parse_history(shell, content)
   local entries = {}
-  if shell == "zsh" then
+  if shell == "powershell" then
+    local pending = ""
+    for raw in (content .. "\n"):gmatch("([^\n]*)\n") do
+      local line = raw:gsub("\r$", "")
+      if line:sub(-1) == "`" then
+        pending = pending .. line:sub(1, -2) .. "\n"
+      else
+        if pending ~= "" or line ~= "" then
+          entries[#entries + 1] = { command = pending .. line }
+        end
+        pending = ""
+      end
+    end
+  elseif shell == "zsh" then
     local current
     for line in content:gmatch("([^\n]*)\n?") do
       if current and current.command:sub(-1) == "\\" then
@@ -246,12 +293,19 @@ local function append_file(path, text)
     error(write_err or close_err, 0)
   end
   -- History can hold secrets typed on a command line.
-  rex.exec({ "/bin/chmod", "600", path })
+  if not platform.windows then
+    rex.exec({ "/bin/chmod", "600", path })
+  end
 end
 
 -- The history file a shell keeps when no workspace isolates it.
 local function shared_history(store, shell)
-  local home = assert(os.getenv("HOME"))
+  if shell == "powershell" then
+    return store.shared_history
+      or platform.normalize(assert(os.getenv("APPDATA")))
+        .. "/Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt"
+  end
+  local home = platform.home()
   if shell == "fish" then
     return store.data .. "/fish_history"
   end
@@ -275,6 +329,9 @@ function M.seed_history(store, key, commands, shell)
   local existing = read_optional(path)
   local separator = existing and existing ~= "" and existing:sub(-1) ~= "\n" and "\n" or ""
   append_file(path, separator .. M.format_history(shell, commands, now))
+  if shell == "powershell" then
+    return
+  end
   -- Commands typed in the session must have a later time than the seed.
   while os.time() <= now do
     rex.exec({ "/bin/sleep", "0.1" })
@@ -284,23 +341,25 @@ end
 -- Prepares a new isolated history: a copy of the shell's shared history when
 -- the workspace inherits it, then the seed. Returns the times that separate
 -- inherited, seeded, and session commands.
-function M.prepare_history(store, key, history, shell)
+function M.prepare_history(store, key, history, shell, prepared)
   shell = shell or "fish"
   local started = os.time()
   local path = store.history_file(shell, key)
-  if shell ~= "fish" then
+  local inherited = 0
+  if shell ~= "fish" and not prepared then
     store.private_dir(store.state)
     store.private_dir(store.history)
   end
   if history.inherit then
     local shared = shared_history(store, shell)
-    local exists = rex.exec({ "/bin/test", "-f", shared })
-    if exists and exists.ok and shell == "fish" then
+    local exists = platform.file(shared)
+    if exists and shell == "fish" then
       store.exec({ "/bin/cp", shared, path })
-    elseif exists and exists.ok then
+    elseif exists then
       -- Give untimed entries a time before the session, so that the shell
       -- doesn't write them again as new and Save History labels them inherited.
       local entries = M.parse_history(shell, read_optional(shared) or "")
+      inherited = #entries
       for _, entry in ipairs(entries) do
         entry.time = entry.time or started - 1
       end
@@ -309,11 +368,16 @@ function M.prepare_history(store, key, history, shell)
         error(err, 0)
       end
       file:close()
-      store.exec({ "/bin/chmod", "600", path })
+      if not platform.windows then
+        store.exec({ "/bin/chmod", "600", path })
+      end
       append_file(path, M.format_entries(shell, entries))
     end
   end
   M.seed_history(store, key, history.seed, shell)
+  if shell == "powershell" then
+    return { history_key = key, inherited_count = inherited, seeded_count = #(history.seed or {}) }
+  end
   return { history_started = started, history_seeded = os.time() }
 end
 
@@ -333,6 +397,7 @@ local function read_history(store, key, shell)
   local seen = {}
   for i = #parsed, 1, -1 do
     local entry = parsed[i]
+    entry.position = i
     if not seen[entry.command] then
       seen[entry.command] = true
       entries[#entries + 1] = entry
@@ -412,7 +477,13 @@ function M.pick_history(store, id, seed)
   for _, entry in ipairs(read_history(store, key, shell)) do
     local time, command = entry.time, entry.command
     local group, subtitle = 1, nil
-    if not time and shell ~= "fish" then
+    if shell == "powershell" and record.history_key == key then
+      if entry.position <= record.inherited_count then
+        group, subtitle = 3, "Inherited from shared history"
+      elseif entry.position <= record.inherited_count + record.seeded_count then
+        group, subtitle = 2, "From the workspace seed"
+      end
+    elseif not time and shell ~= "fish" and shell ~= "powershell" then
       -- zsh and bash write times only with extended history or HISTTIMEFORMAT,
       -- which the hooks turn on for isolated history. Untimed lines were inherited.
       group, subtitle = 3, "Inherited from shared history"

@@ -1,3 +1,4 @@
+local platform = require("workspaces.platform")
 local M = {}
 local shells = require("workspaces.shells")
 local util = require("workspaces.util")
@@ -63,6 +64,33 @@ local function panes_by_label(view, host)
 end
 
 local function listeners(port)
+  if platform.windows then
+    -- A failed TCP query cannot establish that a port is free.
+    local ok, text = pcall(
+      platform.run,
+      [[
+      $filter = "State = 2 AND LocalPort = " + [int]$env:REXWS_PATH
+      Get-CimInstance -Namespace root/StandardCimv2 -ClassName MSFT_NetTCPConnection -Filter $filter -ErrorAction Stop |
+        ForEach-Object {
+          $owner = Get-Process -Id $_.OwningProcess -ErrorAction Stop
+          "$($owner.Id) $($owner.ProcessName)"
+        }
+    ]],
+      tostring(port)
+    )
+    if not ok then
+      return nil, text
+    end
+    local owners = {}
+    for line in text:gmatch("[^\r\n]+") do
+      local pid, name = line:match("^(%d+) (.+)$")
+      if not pid then
+        return nil, "Invalid TCP listener"
+      end
+      owners[tonumber(pid)] = name
+    end
+    return owners
+  end
   local result, err = rex.exec({
     "/usr/sbin/lsof",
     "-nP",
@@ -107,7 +135,9 @@ local function check_listener(block, service)
   -- against the pane's foreground process group while the scan catches up.
   local process = rex.block.call(terminal, "process", { block_id = block })
   local foreground = process and process.foreground and process.foreground.pid
-  if foreground then
+  if foreground and platform.windows then
+    owned[foreground] = true
+  elseif foreground then
     local pids = { tostring(foreground) }
     for pid in pairs(owners) do
       pids[#pids + 1] = tostring(pid)
@@ -128,7 +158,11 @@ local function check_listener(block, service)
   end
   local conflicts = {}
   for pid, name in pairs(owners) do
-    if not owned[pid] or name ~= service.process then
+    local matches = name == service.process
+    if platform.windows then
+      matches = name:lower() == service.process:lower():gsub("%.exe$", "")
+    end
+    if not owned[pid] or not matches then
       conflicts[#conflicts + 1] = ("%s (PID %d)"):format(name, pid)
     end
   end
@@ -161,6 +195,9 @@ local function request(block, service, workspace, command)
     parts = { { text = " " }, { paste = text }, { key = "enter" } },
   })
   if not sent then
+    if tostring(err):find('method not found: "input"', 1, true) then
+      return "Update the Rex server to resume services. This build lacks terminal input support."
+    end
     return "Could not send the command: " .. tostring(err)
   end
   return "Resume command sent"

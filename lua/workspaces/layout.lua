@@ -1,3 +1,4 @@
+local platform = require("workspaces.platform")
 local M = {}
 local shell = "com.superlogical.terminal.shell"
 local terminal = "com.superlogical.terminal"
@@ -117,8 +118,11 @@ local function pane_cwd(id)
       end
     end
   end
-  assert(cwd and cwd:sub(1, 1) == "/", "Could not read the working directory of pane " .. id)
-  local home = assert(os.getenv("HOME"))
+  if cwd and platform.windows then
+    cwd = platform.normalize(cwd):gsub("^/(%a:/)", "%1")
+  end
+  assert(cwd and platform.absolute(cwd), "Could not read the working directory of pane " .. id)
+  local home = platform.home()
   if cwd == home or cwd:sub(1, #home + 1) == home .. "/" then
     return "~" .. cwd:sub(#home + 1)
   end

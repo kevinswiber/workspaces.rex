@@ -1,8 +1,14 @@
 -- What differs between the shells that workspace panes run: how a pane starts,
 -- how text is quoted, and how a resumed service's command is written.
+local platform = require("workspaces.platform")
 local M = {}
 
 function M.quote(shell, value)
+  if shell == "powershell" then
+    -- PowerShell also treats typographic apostrophes as quote delimiters.
+    local escaped = value:gsub("'", "''"):gsub("\226\128[\152-\155]", "'%0")
+    return "'" .. escaped .. "'"
+  end
   if shell == "fish" then
     return "'" .. value:gsub("[\\']", "\\%0") .. "'"
   end
@@ -39,6 +45,15 @@ function M.pane(store, shell, env)
     assert(store.shell_path(shell), "Could not find " .. shell .. ". Set the plugin's " .. shell .. " option.")
   env.REXWS_PANE = "1"
   env.REXWS_SHELL = path
+  if shell == "powershell" then
+    local bootstrap = [[if (!(Get-Command Start-RexWorkspacePane -CommandType Function -ErrorAction SilentlyContinue)) {
+      Write-Error 'Load the approved workspaces.rex PowerShell hook through Clutch before opening workspace panes.'
+      Start-Sleep -Seconds 10
+      exit 1
+    }
+    . Start-RexWorkspacePane]]
+    return { path, "-NoLogo", "-NoExit", "-Command", bootstrap }, env, false
+  end
   if shell == "fish" then
     return { path, "--init-command", fish_init }, env, true
   elseif shell == "zsh" then
@@ -63,14 +78,19 @@ function M.resume_text(shell, cwd, environment, command)
     names[#names + 1] = name
   end
   table.sort(names)
-  local home = assert(os.getenv("HOME"))
+  local home = platform.home()
   local checks = {}
   for _, name in ipairs(names) do
     local expected = environment[name]
-    if expected:sub(1, 2) == "~/" then
+    local home_path = expected:sub(1, 2) == "~/"
+    if home_path then
       expected = home .. expected:sub(2)
     end
-    if shell == "fish" then
+    if shell == "powershell" and home_path then
+      checks[#checks + 1] = "(([string]$env:" .. name .. ").Replace('\\', '/') -ieq " .. M.quote(shell, expected) .. ")"
+    elseif shell == "powershell" then
+      checks[#checks + 1] = "($env:" .. name .. " -ceq " .. M.quote(shell, expected) .. ")"
+    elseif shell == "fish" then
       checks[#checks + 1] = ('test (count $%s) -eq 1; and test "$%s" = %s'):format(name, name, M.quote(shell, expected))
     else
       checks[#checks + 1] = ('[ "${%s-}" = %s ]'):format(name, M.quote(shell, expected))
@@ -79,6 +99,19 @@ function M.resume_text(shell, cwd, environment, command)
   local message = "Resume skipped: " .. table.concat(names, ", ") .. " does not match this workspace."
   if #names > 1 then
     message = "Resume skipped: " .. table.concat(names, ", ") .. " do not match this workspace."
+  end
+  if shell == "powershell" then
+    local run = "Set-Location -ErrorAction Stop -LiteralPath " .. M.quote(shell, cwd) .. "\n" .. command
+    if #checks == 0 then
+      checks[1] = "$true"
+    end
+    return "if (<# rex-workspace-resume #> "
+      .. table.concat(checks, " -and ")
+      .. ") {\n"
+      .. run
+      .. "\n} else { Write-Warning "
+      .. M.quote(shell, message)
+      .. " }"
   end
   local skipped = "echo " .. M.quote(shell, message) .. " >&2"
   if shell == "fish" then
@@ -103,6 +136,9 @@ function M.foreground_shell(process)
   local name = type(foreground) == "table"
     and type(foreground.name) == "string"
     and foreground.name:gsub("^%-", ""):match("([^/]+)$")
+  if name and name:lower():gsub("^.*\\", "") == "pwsh.exe" then
+    return "powershell"
+  end
   if name == "fish" or name == "zsh" or name == "bash" then
     return name
   end

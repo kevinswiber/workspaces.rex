@@ -6,6 +6,34 @@ on:
   pull_request:
 
 jobs:
+  powershell:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check PowerShell syntax
+        shell: pwsh
+        run: |
+          foreach ($file in Get-ChildItem shell,tests -Recurse -Filter *.ps1) {
+            $errors = $null
+            [void][Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$errors)
+            if ($errors) { throw ($errors -join [Environment]::NewLine) }
+          }
+      - name: Test startup and command failures
+        shell: pwsh
+        run: ./tests/windows_hook.ps1
+      - name: Test live panes with Rex 1.0.2-snapshot.3210
+        shell: pwsh
+        run: |
+          $url = 'https://blob.superlogical.com/download/rex/snapshot/4c71b22f5fee519e8f238cf1d195684ba31fd74a/rex-windows-amd64.zip'
+          $sha256 = '36E2D7C7010261EF451C77BFE02936DAEEAF3478A20AEAF0956EAF479D973C9C'
+          $zip = Join-Path $env:RUNNER_TEMP rex.zip
+          Invoke-WebRequest $url -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ne $sha256) { throw 'Rex archive checksum mismatch' }
+          $bin = Join-Path $env:RUNNER_TEMP rex
+          Expand-Archive $zip $bin
+          $env:PATH = "$bin;$env:PATH"
+          pwsh -NoProfile -File tests/windows.ps1
+
   test:
     runs-on: ubuntu-latest
     steps:
