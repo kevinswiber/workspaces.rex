@@ -1,5 +1,6 @@
 #Requires -Version 7.2
 # Run in a fresh process: pwsh -NoProfile -File tests/windows.ps1
+param([switch]$ExpectMissingInput)
 if (!$IsWindows) { throw 'This test requires Windows.' }
 $ErrorActionPreference = 'Stop'
 $dir = Join-Path ([IO.Path]::GetTempPath()) ("rex-workspaces-" + [guid]::NewGuid())
@@ -90,6 +91,13 @@ try {
     if ($busy.services[0].status -notmatch 'in use') { throw "Unexpected port status $($busy.services[0].status)" }
     $listener.Stop()
     $resume = Invoke-TestRex do resume_workspace_services -s $id | ConvertFrom-Json
+    if ($ExpectMissingInput) {
+        if ($resume.services[0].status -notlike 'Update the Rex server to resume services.*') {
+            throw "Expected upgrade guidance, got $($resume.services[0].status)"
+        }
+        'PASS Rex server upgrade guidance'
+        return
+    }
     if ($resume.services[0].status -ne 'Resume command sent') { throw "Resume failed $($resume.services[0] | ConvertTo-Json -Compress)" }
     Wait-ForTest 'service command' { (Invoke-TestRex block capture -b $session.block_ids[0]) -match 'service-ready' }
     if ((Get-Content "$state/history/$before.powershell_history") -match 'rex-workspace-resume') { throw 'Resume entered history' }

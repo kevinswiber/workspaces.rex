@@ -195,6 +195,9 @@ local function request(block, service, workspace, command)
     parts = { { text = " " }, { paste = text }, { key = "enter" } },
   })
   if not sent then
+    if tostring(err):find('method not found: "input"', 1, true) then
+      return "Update the Rex server to resume services. This build lacks terminal input support."
+    end
     return "Could not send the command: " .. tostring(err)
   end
   return "Resume command sent"
