@@ -4,28 +4,72 @@ A [Rex](https://www.superlogical.com/rex/docs) plugin that opens sessions from w
 
 A workspace is a JSON file that describes a Rex session: its tabs, splits, and floating panes, the shell they run, a working directory, a startup command, commands to run once in particular panes, services to restart after a server restart, and whether the session uses its own shell history. Run **Open Workspace…** from the command palette and pick a file. The plugin opens a new session named after the workspace's `title`.
 
-It works with PowerShell 7 on Windows and fish, zsh, and bash on macOS. Per-pane behavior (history switching, startup, pane commands) comes from small shell hooks that ship with the plugin.
+The primary shells are zsh and fish on macOS. Bash 5 support is best-effort. PowerShell 7 support on Windows is in alpha. Per-pane behavior (history switching, startup, pane commands) comes from small shell hooks that ship with the plugin.
 
 **Use a local pane for workspace actions.** When Rex reports that the focused session belongs to another server, the plugin asks you to focus a local pane. This keeps local paths and shell commands off the remote host and prevents cleanup from checking local history against the remote session list.
 
 ## Requirements
 
-- Windows with PowerShell 7, PSReadLine and the Windows TCP CIM provider for service recovery, or macOS with `lockf`, `lsof`, and `uuidgen`.
-- [Rex](https://www.superlogical.com/rex/docs). Service resume requires the terminal `input` method. Rex 1.0.1 lacks it. Windows CI uses 1.0.2-snapshot.3210.
-- [clutch.rex](https://github.com/kevinswiber/clutch.rex), or a manual `require("workspaces").setup(opts)` in your `init.lua`, plus clutch.rex's shell hook loaders.
-- On macOS, `jq` on the PATH of the shells in workspace panes. The hooks use it.
-- On macOS, at least one of fish, zsh, or bash. Bash 5 is best-effort (see [Shells](#shells)).
+- [Rex](https://www.superlogical.com/rex/docs) and [clutch.rex](https://github.com/kevinswiber/clutch.rex). For manual installation, call `require("workspaces").setup(opts)` in your Rex config and set up the shell hooks separately.
+- **macOS** with zsh or fish, plus `jq`, `lockf`, `lsof`, and `uuidgen` on your PATH. Bash 5 is best-effort. See [Shells](#shells).
+- **Windows (alpha)** requires PowerShell 7, PSReadLine and the Windows TCP CIM provider for service recovery.
+
+Service resume requires the Rex terminal `input` method. Rex 1.0.1 lacks it. Windows CI uses 1.0.2-snapshot.3210.
 
 ## Installation
 
-### Windows
+### Find your Rex config
 
-**PowerShell 7 requires both hook approval and a profile loader.** Approval lets Clutch prepare the hook. Your profile loads it in each new Rex pane.
+Run this in a local pane on the machine running your Rex server.
 
-1. Add `return { { "kevinswiber/workspaces.rex", opts = {} } }` to `%APPDATA%\rex\plugins\workspaces.lua` and run **Plugins: Sync**.
-2. In **Plugins: Shell Hooks**, select **workspaces.rex**. Review the hooks and approve the ones you trust.
-3. In a PowerShell 7 Rex pane, run `$PROFILE` to find your profile. Create it if needed. If it sources another profile, edit the file that initializes your prompt.
-4. Copy the PowerShell line from **Plugins: Shell Hooks → Overview and Setup**. Add it once at the end of your profile, after PSReadLine and any prompt theme such as oh-my-posh. Keep the leading dot and space.
+```sh
+rex config check
+```
+
+Check `path:` for the [Rex config file](https://www.superlogical.com/rex/docs/customize/config) and `exists:` to see whether you need to create it. If your server starts with an explicit `--config` path, check that file with `rex config check PATH`.
+
+| Platform | Default Rex config | Default workspace directory |
+| --- | --- | --- |
+| macOS | `~/.config/rex/init.lua` | `~/.config/rex/workspaces/` |
+| Windows (alpha) | `%APPDATA%\rex\init.lua` | `%APPDATA%\rex\workspaces` |
+
+On macOS, `XDG_CONFIG_HOME` replaces `~/.config` in both defaults. Setting `REX_CONFIG` alone leaves the workspace directory unchanged. To keep your JSON files elsewhere, set `opts.dir`, for example `opts = { dir = "~/projects/workspaces" }`.
+
+### Install with Clutch
+
+If your Clutch setup imports `plugins`, save this as `plugins/workspaces.lua` beside your Rex config. If you set Clutch's `config_dir` or use a different import, put it alongside your other plugin specs.
+
+```lua
+return { { "kevinswiber/workspaces.rex", opts = {} } }
+```
+
+Run **Plugins: Sync** and then `rex config reload`. Open **Plugins: Shell Hooks**, choose **workspaces.rex**, review the scripts and approve the hooks you trust. Clutch pins approvals by SHA-256. If a hook changes, review it again.
+
+**Approval leaves your shell startup files unchanged.** Add the loader once for each shell you use. **Plugins: Shell Hooks → Overview and Setup** shows the exact lines for your Clutch directory.
+
+### Shell hooks
+
+#### macOS
+
+Workspace panes use your login shell if it is zsh, fish or bash, falling back to fish. To choose one explicitly, use `opts = { shell = "zsh" }` in the plugin spec.
+
+Copy the matching loader from **Overview and Setup** into your shell's startup file. With the default Clutch directory, use the line for your shell below.
+
+| Shell | Startup file | Default loader |
+| --- | --- | --- |
+| zsh | `~/.zshrc` | `source "$HOME/.local/share/rex/clutch/shell/init.zsh"` |
+| fish | `~/.config/fish/config.fish` | `source "$HOME/.local/share/rex/clutch/shell/init.fish"` |
+| bash | `~/.bashrc` | `source "$HOME/.local/share/rex/clutch/shell/init.bash"` |
+
+Open a new Rex pane. Run `type __rex_ws_pane_start >/dev/null && echo "Hook loaded"` to verify the function is available, then try the [quick start](#quick-start). If the hook is missing, the pane prints an error and closes after 10 seconds.
+
+#### Windows
+
+<details>
+<summary>PowerShell 7 setup (alpha)</summary>
+
+1. Run `$PROFILE` in a PowerShell 7 Rex pane to find your profile. Create the file if needed. If it sources another profile, edit the file that initializes your prompt.
+2. Add the PowerShell line from **Overview and Setup** once at the end of your profile, after PSReadLine and any prompt theme such as oh-my-posh. Keep the leading dot and space.
 
 With the default Clutch directory, you can use this guarded block instead of the generated line:
 
@@ -47,48 +91,13 @@ Use `~/src/project`, `C:/src/project`, or escaped backslashes in JSON. Write com
 
 Workspace state and isolated history inherit permissions under `%LOCALAPPDATA%\rex\state\workspaces`. Keep that directory private. A watcher uses an exclusive file handle and the local Rex named pipe for cleanup. Service recovery queries `MSFT_NetTCPConnection` for the requested port. Use a process name such as `node` or `node.exe`.
 
-### macOS
+If the hook is missing, the pane displays setup instructions and waits for Enter before closing.
 
-Add a spec in `~/.config/rex/plugins/workspaces.lua`:
-
-```lua
-return {
-  {
-    "kevinswiber/workspaces.rex",
-    shell = { fish = true, zsh = true, bash = true },
-    opts = { shell = "fish" },
-  },
-}
-```
-
-Run **Plugins: Sync**, then `rex config reload`.
-
-### Shell hooks
-
-For PowerShell, follow the [Windows setup](#windows) above. The macOS hooks live in `shell/fish/conf.d/rex-workspaces.fish`, `shell/zsh/rex-workspaces.zsh`, and `shell/bash/rex-workspaces.bash`. The spec's `shell` table approves them. List only the shells you use, or approve them in **Plugins: Shell Hooks**. clutch.rex pins each hook by SHA-256 and pauses it if an update changes the file.
-
-clutch.rex loads approved hooks through a loader that your shell config must source:
-
-- fish, in your fish config: `source "$HOME/.local/share/rex/clutch/shell/init.fish"`
-- zsh, in `~/.zshrc`: `source "${XDG_DATA_HOME:-$HOME/.local/share}/rex/clutch/shell/init.zsh"`
-- bash, in `~/.bashrc`: `source "${XDG_DATA_HOME:-$HOME/.local/share}/rex/clutch/shell/init.bash"`
-
-Panes that were open before you approved a hook need a fresh shell. If the hook is missing, PowerShell shows the loader line and waits for Enter before closing. On macOS the pane prints an error and closes after 10 seconds.
-
-### How panes start
-
-Workspace panes start the shell normally and pass what the pane needs in `REXWS_` environment variables: the history key, the startup command, the pane commands, and, during a reload, the marker to wait for. A small bootstrap checks that the hook loaded and lets it act on them before the first prompt:
-
-- PowerShell: `pwsh.exe -NoExit -Command` loads the profile and calls the approved hook. PowerShell runs startup in the interactive scope. A new or joined pane uses a one-time `PSConsoleHostReadLine` override to run startup with the console attached. With `exit_with_startup`, the first interactive PowerShell child that loads the hook in the same pane can claim the commands. Otherwise the parent runs them after successful startup and exits.
-- fish: `fish --init-command`, which runs after your config.
-- zsh: a login `zsh` with `ZDOTDIR` set to `shell/bootstrap/zsh`. Its `.zshenv` restores your `ZDOTDIR` and sources your `.zshenv`, so the rest of your startup files load as usual. The startup command runs inside a function, so `typeset` and `local` in it stay local. Use `export` or `typeset -g`.
-- bash: `bash --rcfile shell/bootstrap/bash/bashrc -i`. A login bash ignores `--rcfile`, so the bootstrap reads `/etc/profile` and the first of `~/.bash_profile`, `~/.bash_login`, and `~/.profile` itself, then `~/.bashrc` if those didn't load the hook.
-
-The hooks clear the variables once they've read them, so nested shells don't repeat the pane's startup.
+</details>
 
 ## Quick start
 
-Create `%APPDATA%\rex\workspaces\dev.json` on Windows or `~/.config/rex/workspaces/dev.json` on macOS.
+Create `dev.json` in your [workspace directory](#find-your-rex-config). Replace `~/src/my-project` with an existing Git checkout.
 
 ```json
 {
@@ -121,12 +130,12 @@ Pass these in `opts`.
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `dir` | `%APPDATA%\rex\workspaces` on Windows, `~/.config/rex/workspaces` (honors `XDG_CONFIG_HOME`) | Directory of workspace files. Only `*.json` files directly in it are read. |
-| `powershell` | `pwsh.exe` | PowerShell 7 executable on Windows. |
-| `shell` | `powershell` on Windows. On macOS, your login shell (`$SHELL`) if it is fish, zsh, or bash; otherwise fish | Shell for workspace panes. A workspace's `shell` field overrides it. |
+| `dir` | [Workspace directory for your platform](#find-your-rex-config) | Directory of workspace files. Only `*.json` files directly in it are read. |
+| `shell` | On macOS, zsh, fish or bash from `$SHELL`, falling back to fish. On Windows, `powershell` | Shell for workspace panes. A workspace's `shell` field overrides it. |
 | `fish`, `zsh`, `bash` | Found in the Homebrew and system locations, then on the login `PATH` | Path to each shell's executable. |
+| `powershell` | `pwsh.exe` | PowerShell 7 executable on Windows. |
 | `shared_history` | `%APPDATA%\Microsoft\Windows\PowerShell\PSReadLine\ConsoleHost_history.txt` | Windows history file to copy when `history.inherit` is enabled. |
-| `rex_cli` | On Windows, `rex.exe` in `REX_BIN_DIR`, then PATH. On macOS, the CLI inside `/Applications/Rex.app`, then `rex` on the login `PATH` | Rex CLI that runs the cleanup watcher. |
+| `rex_cli` | On macOS, the CLI inside `/Applications/Rex.app`, then `rex` on the login `PATH`. On Windows, `rex.exe` in `REX_BIN_DIR`, then PATH | Rex CLI that runs the cleanup watcher. |
 
 ## Workspace files
 
@@ -138,7 +147,7 @@ A workspace's name is its file name without `.json`. If any file in the director
 | --- | --- | --- | --- |
 | `title` | string | The file name | Label of the Rex session, and the name shown in the picker. |
 | `cwd` | string | `~` | Working directory for panes. Must be absolute or start with `~/`. |
-| `shell` | `"powershell"` on Windows, `"fish"`, `"zsh"`, or `"bash"` | The plugin's `shell` option | Shell for this workspace's panes. The startup command, pane commands, resume commands, and seeded history are written in this shell's syntax. |
+| `shell` | `"zsh"`, `"fish"`, or `"bash"` on macOS, `"powershell"` on Windows | The plugin's `shell` option | Shell for this workspace's panes. The startup command, pane commands, resume commands, and seeded history are written in this shell's syntax. |
 | `startup` | string | none | Command run in the first pane, and in any pane listed in `pane_commands`. Runs from `cwd`. |
 | `exit_with_startup` | boolean | `false` | On macOS, replace the shell with `exec`. On Windows, exit PowerShell after startup and any pane commands. A failed native command propagates its exit code. Requires `startup`. |
 | `startup_in_new_panes` | boolean | `false` | Also run `startup` in interactive tabs and splits opened after the workspace opens. Requires `startup`. |
@@ -255,17 +264,28 @@ Every action is in the command palette under the **Workspace** category and runs
 
 ## Shells
 
-- Windows uses PowerShell 7 and PSReadLine. The hook follows history changes at the next prompt.
 - fish and zsh are the primary macOS targets.
 - bash 5 works on a best-effort basis. It is tested less, and bash 3.2 (macOS's `/bin/bash`) splits multiline history entries. Set the plugin's `bash` option to a newer bash if you use bash workspaces.
+- Windows uses PowerShell 7 and PSReadLine. The hook follows history changes at the next prompt.
 
 Set `shell` in a workspace file, or the plugin's `shell` option, to choose which one panes run. If the shell's executable can't be found, opening the workspace fails with a message naming the option to set.
 
+### How panes start
+
+Workspace panes start the shell normally and pass what the pane needs in `REXWS_` environment variables: the history key, the startup command, the pane commands, and, during a reload, the marker to wait for. A small bootstrap checks that the hook loaded and lets it act on them before the first prompt:
+
+- fish: `fish --init-command`, which runs after your config.
+- zsh: a login `zsh` with `ZDOTDIR` set to `shell/bootstrap/zsh`. Its `.zshenv` restores your `ZDOTDIR` and sources your `.zshenv`, so the rest of your startup files load as usual. The startup command runs inside a function, so `typeset` and `local` in it stay local. Use `export` or `typeset -g`.
+- bash: `bash --rcfile shell/bootstrap/bash/bashrc -i`. A login bash ignores `--rcfile`, so the bootstrap reads `/etc/profile` and the first of `~/.bash_profile`, `~/.bash_login`, and `~/.profile` itself, then `~/.bashrc` if those didn't load the hook.
+- PowerShell: `pwsh.exe -NoExit -Command` loads the profile and calls the approved hook. PowerShell runs startup in the interactive scope. A new or joined pane uses a one-time `PSConsoleHostReadLine` override to run startup with the console attached. With `exit_with_startup`, the first interactive PowerShell child that loads the hook in the same pane can claim the commands. Otherwise the parent runs them after successful startup and exits.
+
+The hooks clear the variables once they've read them, so nested shells don't repeat the pane's startup.
+
 ## State and cleanup
 
-On Windows, the watcher removes records, joins and PSReadLine history from `%LOCALAPPDATA%\rex\state\workspaces`. The hook switches files at the next prompt. It uses PSReadLine’s internal file reader to restore Up recall, with an in-memory fallback. For `SaveAtExit` it flushes pending history before switching. If the installed PSReadLine lacks the save method, the hook warns and leaves the current history in place.
-
 On macOS, session records and history markers live in `${XDG_STATE_HOME:-~/.local/state}/rex/workspaces/`. Isolated histories live in fish's data directory (`${XDG_DATA_HOME:-~/.local/share}/fish`) for fish, and in the state directory's `history/` subdirectory for zsh and bash. All are named after the Rex session (`ws_<session>`). Join files live in the state directory's `joins/` subdirectory, one per joined pane, named after the pane's block ID and holding the joined session's `ws_<session>`. A background watcher removes a session's files, and the join files that point at it, when the session closes. **Preview Workspace History Cleanup** lists any left behind.
+
+On Windows, the watcher removes records, joins and PSReadLine history from `%LOCALAPPDATA%\rex\state\workspaces`. The hook switches files at the next prompt. It uses PSReadLine’s internal file reader to restore Up recall, with an in-memory fallback. For `SaveAtExit` it flushes pending history before switching. If the installed PSReadLine lacks the save method, the hook warns and leaves the current history in place.
 
 A pane still using a closed session's isolated history, such as one that joined it, stops writing that history at once, so the deleted file stays deleted. A command typed before the pane's next prompt stays in memory only, and the prompt returns the pane to its own history. fish 4 does this through `fish_should_add_to_history`, wrapping your own definition if you have one. bash does it with an `EXIT` trap, which is skipped if the shell already has one.
 
@@ -279,8 +299,6 @@ A pane still using a closed session's isolated history, such as one that joined 
 
 ## Tests
 
-On Windows, run `pwsh -NoProfile -File tests/windows.ps1` with Rex on PATH. This starts a temporary server on a unique named pipe, loads the checkout hook in clean PowerShell panes and exercises layout, startup, service recovery, history switching, and cleanup. It does not edit your profile or Clutch approvals.
-
 The spec runs standalone, with a small stand-in for the parts of Rex's API it uses:
 
 ```sh
@@ -293,6 +311,8 @@ It also runs inside Rex, against the real API:
 ```sh
 rex do tests/workspaces_spec.lua
 ```
+
+On Windows, run `pwsh -NoProfile -File tests/windows.ps1` with Rex on PATH. This starts a temporary server on a unique named pipe, loads the checkout hook in clean PowerShell panes and exercises layout, startup, service recovery, history switching, and cleanup. It does not edit your profile or Clutch approvals.
 
 Windows CI parses the PowerShell scripts and runs `tests/windows_hook.ps1`. The Windows job downloads a pinned Rex server ZIP, verifies its SHA-256 checksum, then runs `tests/windows.ps1` on a scratch server. Linux CI runs the standalone spec under LuaJIT and Lua 5.4 and checks the Unix hooks and bootstrap files with `fish -n`, `zsh -n`, and `bash -n`.
 
