@@ -27,6 +27,14 @@ function Send-TestLine($Block, $Line) {
     Invoke-TestRex block call write -b $Block $payload | Out-Null
 }
 
+function Assert-Recall($Block, $Expected) {
+    Invoke-TestRex send-key -b $Block up
+    Wait-ForTest "Up recalls $Expected" {
+        (Invoke-TestRex block capture -b $Block | Select-Object -Last 1).TrimEnd().EndsWith($Expected)
+    }
+    Invoke-TestRex send-key -b $Block ctrl+c
+}
+
 try {
     $env:REX_SERVER = $server
     $env:REX_BLOCK = $env:REX_CLIENT = $null
@@ -48,11 +56,12 @@ try {
         resume_services = @(@{
             pane='alpha'; process='pwsh'; port=$listener.LocalEndpoint.Port
             command='Write-Host ("service-" + $env:RexTest)'
-            environment=@{RexTest='ready'}
+            environment=@{RexTest='ready'; RexConfig='~/cfg/app.json'}
         })
         cwd = $project
         history = @{mode='isolated'; seed=@('Get-Date','Get-Location')}
-        startup = '$env:RexTest = "ready"'
+        startup_in_new_panes = $true
+        startup = '$env:RexTest = "ready"; $env:RexConfig = "$HOME\cfg\app.json"; $scopeTest="retained"; pwsh -NoProfile -Command "[Console]::IsOutputRedirected"; cmd /c echo native-ok'
         pane_commands = @{alpha=@('Write-Host ("test-" + $env:RexTest)')}
         windows = @(@{label='Code';layout=@{split=@{
             direction='horizontal';ratio=0.6
@@ -75,16 +84,34 @@ try {
     Wait-ForTest 'startup and pane command' {
         (Invoke-TestRex block capture -b $session.block_ids[0]) -match 'test-ready'
     }
+    Assert-Recall $session.block_ids[0] 'Get-Date'
     $busy = Invoke-TestRex do resume_workspace_services -s $id | ConvertFrom-Json
     if ($busy.services[0].status -notmatch 'in use') { throw "Unexpected port status $($busy.services[0].status)" }
     $listener.Stop()
     $resume = Invoke-TestRex do resume_workspace_services -s $id | ConvertFrom-Json
     if ($resume.services[0].status -ne 'Resume command sent') { throw 'Resume failed' }
     Wait-ForTest 'service command' { (Invoke-TestRex block capture -b $session.block_ids[0]) -match 'service-ready' }
+    if ((Get-Content "$state/history/$before.powershell_history") -match 'rex-workspace-resume') { throw 'Resume entered history' }
     Invoke-TestRex do save_workspace_layout -s $id workspace=saved | Out-Null
     $saved = Get-Content "$files/saved.json" -Raw | ConvertFrom-Json
     $split = $saved.windows[0].layout.split
     if ($split.ratio -ne 0.6 -or $split.before.pane.cwd.Replace('/','\').Replace('~\', "$HOME\") -ne $project) { throw "Wrong saved layout $($split.before.pane.cwd) in $project" }
+    # Resume must not execute a second statement when cd fails.
+    $noDir = Get-Content "$files/test.json" -Raw | ConvertFrom-Json
+    $noDir.cwd = Join-Path $dir 'does-not-exist'
+    $noDir.resume_services[0].environment = $null
+    $noDir.resume_services[0].command = 'Write-Host ("wrong-" + "directory")'
+    $noDir | ConvertTo-Json -Depth 12 | Set-Content "$files/test.json"
+    Invoke-TestRex do resume_workspace_services -s $id | Out-Null
+    Wait-ForTest 'missing cwd rejected' { (Invoke-TestRex block capture -b $session.block_ids[0]) -match 'Cannot find path' }
+    if ((Invoke-TestRex block capture -b $session.block_ids[0]) -match '^wrong-directory') { throw 'Resume ran in the wrong directory' }
+    $workspace | ConvertTo-Json -Depth 12 | Set-Content "$files/test.json"
+
+    $plainHook = 'Set-PSReadLineOption -HistorySavePath ($env:LOCALAPPDATA + ''/shared.txt'') -ErrorAction Stop; . ($env:REXWS_TEST_ROOT + ''/shell/powershell/rex-workspaces.ps1'')'
+    $newSplit = Invoke-TestRex split -b $session.block_ids[0] --json --shell=none '--' pwsh.exe -NoProfile -NoExit -Command $plainHook | ConvertFrom-Json
+    Wait-ForTest 'native console in new split' {
+        ((Invoke-TestRex block capture -b $newSplit.block_ids[0]) -join "`n") -match 'False\s*\nnative-ok'
+    }
     Invoke-TestRex do reload_workspace -s $id | Out-Null
     $key = Get-Content -LiteralPath $marker
     if ($key -eq $before) { throw 'Reload reused the old history' }
@@ -92,19 +119,72 @@ try {
     $other = Invoke-TestRex do open_workspace workspace=saved | ConvertFrom-Json
     $block = $other.block_ids[0]
     Wait-ForTest 'second prompt' { (Invoke-TestRex block capture -b $block) -match 'PS .*' }
+    Send-TestLine $block 'Get-Item C:\no-such-rex-workspace-item -ErrorAction SilentlyContinue'
+    Wait-ForTest 'failed command prompt' { (Invoke-TestRex block capture -b $block) -match 'PS ok=False>' }
+    Send-TestLine $block 'Write-Host own-command'
+    Wait-ForTest 'shared command' { (Test-Path $shared) -and ((Get-Content $shared) -match 'own-command') }
     Invoke-TestRex do workspace_join -s $block workspace=test | Out-Null
     Wait-ForTest 'join' { (Invoke-TestRex block capture -b $block) -match 'Joined the workspace' }
+    Wait-ForTest 'top-level join startup' {
+        $screen = (Invoke-TestRex block capture -b $block) -join "`n"
+        $screen -match 'False\s*\nnative-ok\s*\nPS ok=True>'
+    }
+    Assert-Recall $block 'Get-Date'
+    Send-TestLine $block 'Write-Host $scopeTest'
+    Wait-ForTest 'startup variable scope' { (Invoke-TestRex block capture -b $block) -match '^retained' }
     Send-TestLine $block 'Write-Host private-test'
     Wait-ForTest 'isolated history' { (Get-Content $history) -match 'private-test' }
     if (@((Get-Content $history) -eq 'Get-Date').Count -ne 1) { throw 'Missing or duplicated seed' }
     Invoke-TestRex do workspace_leave -s $block | Out-Null
+    Wait-ForTest 'leave' { (Invoke-TestRex block capture -b $block) -match 'Left the workspace' }
+    Assert-Recall $block 'Write-Host own-command'
     Send-TestLine $block 'Write-Host public-test'
     Wait-ForTest 'shared history' { (Test-Path $shared) -and ((Get-Content $shared) -match 'public-test') }
     if (((Get-Content $shared) -match 'private-test') -or ((Get-Content $history) -match 'public-test')) {
         throw 'History crossed workspace boundaries'
     }
-    Invoke-TestRex session kill $other.session_id $id
+    Invoke-TestRex do workspace_isolate_history -s $other.session_id | Out-Null
+    Invoke-TestRex send-key -b $block enter
+    Start-Sleep -Milliseconds 350
+    Send-TestLine $block 'Write-Host only-isolated'
+    Wait-ForTest 'isolated command' { (Invoke-TestRex block capture -b $block) -match '^only-isolated' }
+    Assert-Recall $block 'Write-Host only-isolated'
+    Invoke-TestRex do workspace_share_history -s $other.session_id | Out-Null
+    Invoke-TestRex send-key -b $block enter
+    Start-Sleep -Milliseconds 350
+    Assert-Recall $block 'Write-Host public-test'
+    if ((Get-Content $shared) -match 'only-isolated') { throw 'Isolate wrote to shared history' }
+    $workspace.startup = 'cmd /c exit 3 # trailing comment'
+    $workspace.pane_commands.alpha = @('Write-Host after-failure')
+    $workspace | ConvertTo-Json -Depth 12 | Set-Content "$files/failure.json"
+    $failed = Invoke-TestRex do open_workspace workspace=failure | ConvertFrom-Json
+    Wait-ForTest 'native failure' { (Invoke-TestRex block capture -b $failed.block_ids[0]) -match 'startup failed .exit 3' }
+    if ((Invoke-TestRex block capture -b $failed.block_ids[0]) -match 'after-failure') { throw 'Failure did not stop pane commands' }
+    Invoke-TestRex session kill $failed.session_id
+    # Hold the marker with the same sharing flags used by the hook.
+    $primary = (Invoke-TestRex session inspect $id --json | ConvertFrom-Json).windows[0].layers[0].blocks[0].block_id
+    Send-TestLine $primary 'Write-Host pre-reset'
+    Wait-ForTest 'before reset' { (Get-Content $history) -match 'pre-reset' }
+    $reader = [IO.File]::Open($marker,'Open','Read','ReadWrite, Delete')
+    try { Invoke-TestRex do reset_workspace_history -s $id | Out-Null }
+    finally { $reader.Dispose() }
+    $resetKey = Get-Content $marker
+    if ($resetKey -eq $key) { throw 'Reset did not publish a fresh key' }
+    Invoke-TestRex send-key -b $primary enter
+    Start-Sleep -Milliseconds 400
+    Assert-Recall $primary 'Get-Date'
+    $resetPath = "$state/history/$resetKey.powershell_history"
+    Invoke-TestRex do workspace_join -s $block workspace=test | Out-Null
+    Wait-ForTest 'second startup' { @((Invoke-TestRex block capture -b $block) -match 'native-ok').Count -ge 2 }
+    Assert-Recall $block 'Get-Date'
+    Invoke-TestRex session kill $id
     Wait-ForTest 'cleanup' { !(Test-Path $history) -and !(Test-Path "$marker.json") }
+    Wait-ForTest 'reset file removal' { !(Test-Path $resetPath) }
+    Send-TestLine $block 'Write-Host after-close'
+    Wait-ForTest 'switch after close' { @((Invoke-TestRex block capture -b $block) -match 'Left the workspace').Count -ge 2 }
+    Assert-Recall $block 'Write-Host public-test'
+    if ((Test-Path $resetPath) -or ((Get-Content $shared) -match 'after-close')) { throw 'Closed history was written' }
+    Invoke-TestRex session kill $other.session_id
     'PASS Windows workspace integration'
 } finally {
     if ($listener) { $listener.Stop() }

@@ -7,6 +7,7 @@ try {
     exit 0
 }
 try {
+    $env:REXWS_WATCH_PWSH = Join-Path $PSHOME pwsh.exe
     & $Cli --server $Endpoint --autostart=false do $Watcher --all
 } finally {
     $lock.Dispose()

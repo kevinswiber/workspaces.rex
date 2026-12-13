@@ -6,6 +6,30 @@ on:
   pull_request:
 
 jobs:
+  powershell:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check PowerShell syntax
+        shell: pwsh
+        run: |
+          foreach ($file in Get-ChildItem shell,tests -Recurse -Filter *.ps1) {
+            $errors = $null
+            [void][Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$errors)
+            if ($errors) { throw ($errors -join [Environment]::NewLine) }
+          }
+      - name: Test startup and command failures
+        shell: pwsh
+        run: ./tests/windows_hook.ps1
+      - name: Exercise live panes when Rex is installed
+        shell: pwsh
+        run: |
+          if (Get-Command rex.exe -ErrorAction SilentlyContinue) {
+            ./tests/windows.ps1
+          } else {
+            Write-Host 'Rex is unavailable. Skipping live terminal tests.'
+          }
+
   test:
     runs-on: ubuntu-latest
     steps:

@@ -6,8 +6,11 @@ local shells = require("workspaces.shells")
 local original = shells.pane
 shells.pane = function(...)
   local cmd, env, login = original(...)
-  cmd[#cmd] = "Set-PSReadLineOption -HistorySavePath ($env:LOCALAPPDATA + '/shared.txt') -ErrorAction Stop; . ($env:REXWS_TEST_ROOT + '/shell/powershell/rex-workspaces.ps1'); "
-    .. cmd[#cmd]
+  cmd[#cmd] = [[
+    function global:prompt { "PS ok=$?> " }
+    Set-PSReadLineOption -HistorySavePath ($env:LOCALAPPDATA + '/shared.txt') -ErrorAction Stop
+    . ($env:REXWS_TEST_ROOT + '/shell/powershell/rex-workspaces.ps1')
+  ]] .. cmd[#cmd]
   table.insert(cmd, 2, "-NoProfile")
   return cmd, env, login
 end

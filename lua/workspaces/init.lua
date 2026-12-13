@@ -19,7 +19,7 @@ local function workspace_windows(workspace, key, wait_for_marker)
     assert(pane.cwd == nil or type(pane.cwd) == "string", "Workspace pane cwd must be a path")
     assert(pane.label == nil or type(pane.label) == "string", "Workspace pane label must be a string")
     local cwd = files.expand_cwd(pane.cwd or (workspace and workspace.cwd))
-    if not platform.absolute(cwd) or not platform.directory(cwd) then
+    if not platform.absolute(cwd) or (not platform.windows and not platform.directory(cwd)) then
       error("Workspace pane directory is missing or not absolute: " .. cwd, 0)
     end
 
@@ -70,7 +70,17 @@ local function check_workspace_shell(workspace)
   local path = store.shell_path(shell)
   assert(path, "Could not find " .. shell .. ". Set the plugin's " .. shell .. " option to its path.")
   if platform.windows then
-    platform.run("if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 is required' }")
+    local dirs, seen = {}, {}
+    layout.build(workspace, function(pane)
+      local cwd = files.expand_cwd(pane.cwd or workspace.cwd)
+      assert(platform.absolute(cwd), "Workspace directory must be absolute: " .. cwd)
+      if not seen[cwd] then
+        dirs[#dirs + 1] = cwd
+        seen[cwd] = true
+      end
+      return {}
+    end)
+    return platform.prepare(store.state, dirs)
   else
     store.exec({ "/bin/test", "-x", path })
   end
@@ -109,17 +119,17 @@ end
 
 -- Starts isolated history for a workspace that asks for it, seeded from its
 -- workspace file. Returns the history key, or nil for shared history.
-local function start_history(id, workspace, fresh)
+local function start_history(id, workspace, fresh, prepared)
   if workspace.history.mode ~= "isolated" then
     return nil
   end
-  local key = fresh and store.fresh_key(id) or store.start(id)
-  return key, capture.prepare_history(store, key, workspace.history, workspace.shell)
+  local key = fresh and store.fresh_key(id) or store.start(id, prepared)
+  return key, capture.prepare_history(store, key, workspace.history, workspace.shell, prepared)
 end
 
 local function create_workspace_session(ctx, workspace)
-  check_workspace_shell(workspace)
-  store.watch()
+  local prepared = check_workspace_shell(workspace)
+  store.watch(prepared)
   local session, err = rex.call("session.create", { label = workspace.title })
   if not session then
     error(err, 0)
@@ -131,7 +141,7 @@ local function create_workspace_session(ctx, workspace)
       error(attach_err, 0)
     end
     store.record_workspace(id, workspace)
-    local history_key, times = start_history(id, workspace)
+    local history_key, times = start_history(id, workspace, false, prepared)
     if times then
       store.record_workspace(id, workspace, times)
     end
@@ -242,8 +252,8 @@ local function local_action(spec)
   rex.action(spec)
 end
 
--- Options: dir (workspace files), shell (the default shell: fish, zsh, or
--- bash), fish, zsh, and bash (their paths), and rex_cli.
+-- Options: dir, shell, executable paths (fish, zsh, bash, powershell,
+-- rex_cli), and shared_history for PSReadLine inheritance.
 function M.setup(opts)
   opts = opts or {}
   store.configure(opts)
@@ -534,13 +544,13 @@ function M.setup(opts)
 
       return change_workspace(id, function()
         local previous = store.active(id)
-        check_workspace_shell(workspace)
-        store.watch()
+        local prepared = check_workspace_shell(workspace)
+        store.watch(prepared)
         -- Validate the layout before seeding, so a bad workspace leaves no history behind.
         local isolated = workspace.history.mode == "isolated"
-        local key = isolated and store.fresh_key(id) or nil
+        local key = isolated and store.fresh_key(id, prepared) or nil
         local specs, active_index = workspace_windows(workspace, key, store.marker(id))
-        local times = key and capture.prepare_history(store, key, workspace.history, workspace.shell)
+        local times = key and capture.prepare_history(store, key, workspace.history, workspace.shell, prepared)
 
         local created = {}
         local ok, reload_err = pcall(function()

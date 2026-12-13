@@ -161,8 +161,9 @@ function M.active(id)
   error("Invalid Rex workspace history marker", 0)
 end
 
-function M.fresh_key(id)
-  local token = platform.windows and platform.run("[guid]::NewGuid().ToString('N')")
+function M.fresh_key(id, prepared)
+  local token = prepared
+    or platform.windows and platform.run("[guid]::NewGuid().ToString('N')")
     or M.exec({ "/usr/bin/uuidgen" }):lower():gsub("[^%da-f]", "")
   assert(#token == 32, "Invalid workspace history ID")
   return assert(M.session_key(id), "A Rex session is required") .. "_" .. token
@@ -177,13 +178,15 @@ local function pending_history(id, key)
   return pending
 end
 
-function M.start(id)
+function M.start(id, prepared)
   local active = M.active(id)
   if active then
     return active
   end
-  M.private_dir(M.state)
-  local key = M.fresh_key(id)
+  if not prepared then
+    M.private_dir(M.state)
+  end
+  local key = M.fresh_key(id, prepared)
   local pending = pending_history(id, key)
   -- Publish the fully written marker without replacing a
   -- concurrent activation. Repeated Start actions share the same history.
@@ -206,12 +209,12 @@ function M.replace_history(id, expected, key)
   assert(M.active(id) == expected, "Workspace history changed while the action was running. Try again.")
   if key == nil then
     if expected ~= nil then
-      assert(os.remove(M.marker(id)))
+      platform.remove(M, M.marker(id))
     end
     return
   end
   local pending = pending_history(id, key)
-  local ok, err = os.rename(pending, M.marker(id))
+  local ok, err = platform.rename(pending, M.marker(id))
   if not ok then
     os.remove(pending)
     error(err, 0)
@@ -249,7 +252,7 @@ function M.record_workspace(id, workspace, extra)
   local file = assert(io.open(path .. ".tmp", "w"))
   assert(file:write(encoded))
   assert(file:close())
-  assert(os.rename(path .. ".tmp", path))
+  assert(platform.rename(path .. ".tmp", path))
 end
 
 function M.record(id)
@@ -277,8 +280,10 @@ function M.remove_record(id)
   platform.remove(M, path .. ".tmp")
 end
 
-function M.watch()
-  M.private_dir(M.state)
+function M.watch(prepared)
+  if not prepared then
+    M.private_dir(M.state)
+  end
   local endpoint
   if platform.windows then
     local status = assert(rex.call("server.status"))
@@ -322,10 +327,7 @@ function M.watch()
   end
 end
 
-local function list(dir, pattern)
-  if platform.windows then
-    return platform.list(dir, pattern)
-  end
+local function list_unix(dir, pattern)
   -- find on a missing directory fails, so check it first.
   local result = rex.exec({ "/bin/test", "-d", dir })
   if not result or not result.ok then
@@ -344,6 +346,13 @@ local session_suffix = "([%da-f]+_[%da-f]+_[%da-f]+_[%da-f]+_[%da-f]+)"
 -- Paths are matched by session suffix: ws_ markers and records, their fish,
 -- zsh, and bash history files, and join files that point at the session.
 function M.cleanup(apply, destroyed)
+  local groups = platform.windows and platform.list_files({ M.state, M.history, join.dir(M) })
+  local function list(dir, pattern)
+    if groups then
+      return groups[dir]
+    end
+    return list_unix(dir, pattern)
+  end
   local candidates = {}
   local function add(path, suffix)
     if suffix and #suffix == 36 and (not destroyed or "ws_" .. suffix == destroyed) then
@@ -404,7 +413,7 @@ function M.cleanup(apply, destroyed)
 
   local blocks = joins and not destroyed and join.live_blocks(result.sessions or {})
 
-  local paths = {}
+  local paths, failures = {}, {}
   for _, candidate in ipairs(candidates) do
     if
       candidate.stale
@@ -413,9 +422,15 @@ function M.cleanup(apply, destroyed)
     then
       paths[#paths + 1] = candidate.path
       if apply then
-        platform.remove(M, candidate.path)
+        local ok, remove_err = pcall(platform.remove, M, candidate.path)
+        if not ok then
+          failures[#failures + 1] = tostring(remove_err)
+        end
       end
     end
+  end
+  if #failures > 0 then
+    error(table.concat(failures, "\n"), 0)
   end
   return paths
 end

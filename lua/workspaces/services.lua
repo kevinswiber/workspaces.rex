@@ -69,8 +69,8 @@ local function listeners(port)
     local ok, text = pcall(
       platform.run,
       [[
-      Get-NetTCPConnection -ErrorAction Stop |
-        Where-Object { $_.State -eq 'Listen' -and $_.LocalPort -eq [int]$env:REXWS_PATH } |
+      $filter = "State = 2 AND LocalPort = " + [int]$env:REXWS_PATH
+      Get-CimInstance -Namespace root/StandardCimv2 -ClassName MSFT_NetTCPConnection -Filter $filter -ErrorAction Stop |
         ForEach-Object {
           $owner = Get-Process -Id $_.OwningProcess -ErrorAction Stop
           "$($owner.Id) $($owner.ProcessName)"

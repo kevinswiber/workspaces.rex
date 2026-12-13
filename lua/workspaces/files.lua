@@ -146,7 +146,7 @@ function M.load(store)
   local dir = M.directory(store)
   local listing
   if platform.windows then
-    listing = table.concat(platform.list(dir, "*"), "\0")
+    listing = table.concat(platform.list_files({ dir })[dir], "\0")
   else
     local exists = rex.exec({ "/bin/test", "-d", dir })
     if not exists or not exists.ok then

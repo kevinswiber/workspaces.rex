@@ -82,10 +82,13 @@ function M.resume_text(shell, cwd, environment, command)
   local checks = {}
   for _, name in ipairs(names) do
     local expected = environment[name]
-    if expected:sub(1, 2) == "~/" then
+    local home_path = expected:sub(1, 2) == "~/"
+    if home_path then
       expected = home .. expected:sub(2)
     end
-    if shell == "powershell" then
+    if shell == "powershell" and home_path then
+      checks[#checks + 1] = "(([string]$env:" .. name .. ").Replace('\\', '/') -ieq " .. M.quote(shell, expected) .. ")"
+    elseif shell == "powershell" then
       checks[#checks + 1] = "($env:" .. name .. " -ceq " .. M.quote(shell, expected) .. ")"
     elseif shell == "fish" then
       checks[#checks + 1] = ('test (count $%s) -eq 1; and test "$%s" = %s'):format(name, name, M.quote(shell, expected))
@@ -100,9 +103,9 @@ function M.resume_text(shell, cwd, environment, command)
   if shell == "powershell" then
     local run = "Set-Location -ErrorAction Stop -LiteralPath " .. M.quote(shell, cwd) .. "\n" .. command
     if #checks == 0 then
-      return run
+      checks[1] = "$true"
     end
-    return "if ("
+    return "if (<# rex-workspace-resume #> "
       .. table.concat(checks, " -and ")
       .. ") {\n"
       .. run

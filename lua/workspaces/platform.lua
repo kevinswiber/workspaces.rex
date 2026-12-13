@@ -33,38 +33,65 @@ function M.run(script, path, other)
   return (result.stdout:gsub("[\r\n]+$", ""))
 end
 
+-- Batch the open/reload checks so adding panes doesn't start more processes.
+function M.prepare(state, dirs)
+  return M.run(
+    [[
+    if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 is required' }
+    foreach ($dir in (ConvertFrom-Json -InputObject $env:REXWS_OTHER)) {
+      if (![IO.Directory]::Exists($dir)) { throw "Missing workspace pane directory: $dir" }
+    }
+    [void][IO.Directory]::CreateDirectory([IO.Path]::Combine($env:REXWS_PATH,'history'))
+    [guid]::NewGuid().ToString('N')
+  ]],
+    state,
+    assert(rex.json.encode(dirs))
+  )
+end
+
 function M.directory(path)
-  if M.windows then
-    return M.run("[IO.Directory]::Exists($env:REXWS_PATH)", path) == "True"
-  end
   local result = rex.exec({ "/bin/test", "-d", path })
   return result and result.ok
 end
 function M.file(path)
   if M.windows then
-    return M.run("[IO.File]::Exists($env:REXWS_PATH)", path) == "True"
+    local file = io.open(path, "r")
+    if file then
+      file:close()
+      return true
+    end
+    return false
   end
   local result = rex.exec({ "/bin/test", "-f", path })
   return result and result.ok
 end
 
-function M.list(dir, pattern)
+-- Scan the state, history and join directories in one PowerShell process.
+function M.list_files(dirs)
   local text = M.run(
     [[
-    if ([IO.Directory]::Exists($env:REXWS_PATH)) {
-      Get-ChildItem -LiteralPath $env:REXWS_PATH -File -Force -Filter $env:REXWS_OTHER |
-        Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } |
-        ForEach-Object Name
+    foreach ($dir in (ConvertFrom-Json -InputObject $env:REXWS_PATH)) {
+      if ([IO.Directory]::Exists($dir)) {
+        Get-ChildItem -LiteralPath $dir -File -Force |
+          Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } |
+          ForEach-Object { "$dir/$($_.Name)" }
+      }
     }]],
-    dir,
-    pattern
+    assert(rex.json.encode(dirs))
   )
-  local paths = {}
-  for name in text:gmatch("[^\r\n]+") do
-    paths[#paths + 1] = dir .. "/" .. name
+  local groups = {}
+  for _, dir in ipairs(dirs) do
+    groups[dir] = {}
   end
-  table.sort(paths)
-  return paths
+  for path in text:gmatch("[^\r\n]+") do
+    local dir = path:match("^(.*)/[^/]+$")
+    local group = assert(groups[dir], "Unexpected path in workspace listing")
+    group[#group + 1] = path
+  end
+  for _, group in pairs(groups) do
+    table.sort(group)
+  end
+  return groups
 end
 
 function M.mkdir(path)
@@ -86,12 +113,57 @@ function M.publish(tmp, path)
   ) ~= "exists"
 end
 
-function M.remove(store, path)
-  if M.windows then
-    M.run("[IO.File]::Delete($env:REXWS_PATH)", path)
-  else
-    store.exec({ "/bin/rm", "-f", path })
+-- A plain rename can fail even with FileShare.Delete when the target
+-- is open. ReplaceFile supports those readers. Only spawn on contention.
+function M.rename(from, to)
+  local ok, err = os.rename(from, to)
+  if ok or not M.windows then
+    return ok, err
   end
+  local replaced, reason = pcall(
+    M.run,
+    [[
+    for ($i=0; ; $i++) {
+      try {
+        if ([IO.File]::Exists($env:REXWS_OTHER)) {
+          [IO.File]::Replace($env:REXWS_PATH,$env:REXWS_OTHER,[NullString]::Value)
+        } else {
+          [IO.File]::Move($env:REXWS_PATH,$env:REXWS_OTHER)
+        }
+        break
+      } catch {
+        if ($i -ge 4) { throw }
+        Start-Sleep -Milliseconds 40
+      }
+    }]],
+    from,
+    to
+  )
+  if not replaced then
+    return nil, reason
+  end
+  return true
+end
+
+function M.remove(store, path)
+  if not M.windows then
+    return store.exec({ "/bin/rm", "-f", path })
+  end
+  local ok, err = os.remove(path)
+  if ok or (err and err:find("cannot find", 1, true)) then
+    return
+  end
+  M.run(
+    [[
+    for ($i=0; ; $i++) {
+      try { [IO.File]::Delete($env:REXWS_PATH); break }
+      catch {
+        if ($i -ge 4) { throw }
+        Start-Sleep -Milliseconds 40
+      }
+    }]],
+    path
+  )
 end
 
 return M

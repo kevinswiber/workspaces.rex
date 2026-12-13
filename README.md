@@ -10,7 +10,7 @@ It works with PowerShell 7 on Windows and fish, zsh, and bash on macOS. Per-pane
 
 ## Requirements
 
-- Windows with PowerShell 7, PSReadLine and the NetTCPIP module for service recovery, or macOS with `lockf`, `lsof`, and `uuidgen`.
+- Windows with PowerShell 7, PSReadLine and the Windows TCP CIM provider for service recovery, or macOS with `lockf`, `lsof`, and `uuidgen`.
 - [Rex](https://www.superlogical.com/rex/docs).
 - [clutch.rex](https://github.com/kevinswiber/clutch.rex), or a manual `require("workspaces").setup(opts)` in your `init.lua`, plus clutch.rex's shell hook loaders.
 - On macOS, `jq` on the PATH of the shells in workspace panes. The hooks use it.
@@ -49,11 +49,11 @@ A file with no `windows` opens one tab with one pane, so `{ "cwd": "~/src/my-pro
 
 ### Windows
 
-Use the plugin spec with `opts = {}`. PowerShell 7 is the default Windows shell. Run **Plugins: Sync**, review the PowerShell hook, and approve it in **Plugins: Shell Hooks**. Copy the PowerShell loader line from **Overview and Setup** into your PowerShell 7 `$PROFILE` after your prompt and PSReadLine settings. Open a fresh pane. To verify the hook, run `Get-Command Start-RexWorkspacePane`.
+Use the plugin spec with `opts = {}`. PowerShell 7 is the default Windows shell. Run **Plugins: Sync**, review the PowerShell hook, and approve it in **Plugins: Shell Hooks**. Copy the PowerShell loader line from **Overview and Setup** into your PowerShell 7 `$PROFILE` after your prompt and PSReadLine settings. Load the hook last if your theme replaces `prompt`. After changing the theme, source the loader again. Open a fresh pane. To verify the hook, run `Get-Command Start-RexWorkspacePane`.
 
-Use `~/src/project`, `C:/src/project`, or escaped backslashes in JSON. Write commands in PowerShell syntax. The hook uses the current PSReadLine history path when returning to shared history. For `history.inherit`, set `opts.shared_history` if you customized the default ConsoleHost history path. PSReadLine files store commands without timestamps, so the history picker cannot distinguish inherited commands by time. A profile that disables history saving with `SaveNothing` keeps that setting.
+Use `~/src/project`, `C:/src/project`, or escaped backslashes in JSON. Write commands in PowerShell syntax. The hook uses the current PSReadLine history path when returning to shared history. For `history.inherit`, set `opts.shared_history` if you customized the default ConsoleHost history path. PSReadLine files have no timestamps. The history picker uses entry counts to group inherited and seeded commands. Editing or truncating that file can change these groups. A profile that disables history saving with `SaveNothing` keeps that setting.
 
-Workspace state and isolated history inherit permissions under `%LOCALAPPDATA%\rex\state\workspaces`. Keep that directory private. A watcher uses an exclusive file handle and the local Rex named pipe for cleanup. Service recovery checks TCP listeners with `Get-NetTCPConnection`. Use a process name such as `node` or `node.exe`.
+Workspace state and isolated history inherit permissions under `%LOCALAPPDATA%\rex\state\workspaces`. Keep that directory private. A watcher uses an exclusive file handle and the local Rex named pipe for cleanup. Service recovery queries `MSFT_NetTCPConnection` for the requested port. Use a process name such as `node` or `node.exe`.
 
 ### macOS
 
@@ -87,7 +87,7 @@ Panes that were open before you approved a hook need a fresh shell. A workspace 
 
 Workspace panes start the shell normally and pass what the pane needs in `REXWS_` environment variables: the history key, the startup command, the pane commands, and, during a reload, the marker to wait for. A small bootstrap checks that the hook loaded and lets it act on them before the first prompt:
 
-- PowerShell: `pwsh.exe -NoExit -Command` loads the profile and calls the approved hook. With `exit_with_startup`, the pane exits when the command finishes.
+- PowerShell: `pwsh.exe -NoExit -Command` loads the profile and calls the approved hook. PowerShell runs startup in the interactive scope. A new or joined pane uses a one-time `PSConsoleHostReadLine` override to run startup with the console attached. With `exit_with_startup`, the first interactive PowerShell child that loads the hook in the same pane can claim the commands. Otherwise the parent runs them after successful startup and exits.
 - fish: `fish --init-command`, which runs after your config.
 - zsh: a login `zsh` with `ZDOTDIR` set to `shell/bootstrap/zsh`. Its `.zshenv` restores your `ZDOTDIR` and sources your `.zshenv`, so the rest of your startup files load as usual. The startup command runs inside a function, so `typeset` and `local` in it stay local. Use `export` or `typeset -g`.
 - bash: `bash --rcfile shell/bootstrap/bash/bashrc -i`. A login bash ignores `--rcfile`, so the bootstrap reads `/etc/profile` and the first of `~/.bash_profile`, `~/.bash_login`, and `~/.profile` itself, then `~/.bashrc` if those didn't load the hook.
@@ -104,7 +104,8 @@ Pass these in `opts`.
 | `powershell` | `pwsh.exe` | PowerShell 7 executable on Windows. |
 | `shell` | `powershell` on Windows. On macOS, your login shell (`$SHELL`) if it is fish, zsh, or bash; otherwise fish | Shell for workspace panes. A workspace's `shell` field overrides it. |
 | `fish`, `zsh`, `bash` | Found in the Homebrew and system locations, then on the login `PATH` | Path to each shell's executable. |
-| `rex_cli` | The CLI inside `/Applications/Rex.app`, then `rex` on the login `PATH` | Rex CLI that runs the cleanup watcher. |
+| `shared_history` | `%APPDATA%\Microsoft\Windows\PowerShell\PSReadLine\ConsoleHost_history.txt` | Windows history file to copy when `history.inherit` is enabled. |
+| `rex_cli` | On Windows, `rex.exe` in `REX_BIN_DIR`, then PATH. On macOS, the CLI inside `/Applications/Rex.app`, then `rex` on the login `PATH` | Rex CLI that runs the cleanup watcher. |
 
 ## Workspace files
 
@@ -118,7 +119,7 @@ A workspace's name is its file name without `.json`. If any file in the director
 | `cwd` | string | `~` | Working directory for panes. Must be absolute or start with `~/`. |
 | `shell` | `"powershell"` on Windows, `"fish"`, `"zsh"`, or `"bash"` | The plugin's `shell` option | Shell for this workspace's panes. The startup command, pane commands, resume commands, and seeded history are written in this shell's syntax. |
 | `startup` | string | none | Command run in the first pane, and in any pane listed in `pane_commands`. Runs from `cwd`. |
-| `exit_with_startup` | boolean | `false` | Run `startup` in place of the pane's shell (the shell is replaced with `exec`) instead of typing it into one. Requires `startup`. |
+| `exit_with_startup` | boolean | `false` | On macOS, replace the shell with `exec`. On Windows, exit PowerShell after startup and any pane commands. A failed native command propagates its exit code. Requires `startup`. |
 | `startup_in_new_panes` | boolean | `false` | Also run `startup` in interactive tabs and splits opened after the workspace opens. Requires `startup`. |
 | `active_tab` | string or positive integer | The first tab | Tab to focus on open and reload, by unique tab `label` or 1-based number. |
 | `windows` | array | One tab with one pane | Tabs. See below. Checked when the workspace opens. |
@@ -191,7 +192,7 @@ A pane listed in `pane_commands` runs the workspace's startup from that pane's w
 
 ## Joining a workspace
 
-**Join Workspace…** lets a pane outside a workspace session work in a running workspace. Run it from the pane and pick a workspace session (the newest are listed first). If the pane's shell is idle at a prompt, Rex presses Enter in it so the join takes effect at once. If a program is running, nothing is sent and the join takes effect at the next prompt, so press Enter when it finishes. Rex can't see text you've typed at the prompt but not run, so that Enter runs it. Clear the prompt first. On joining, the pane prints `Joined the workspace <name>.`, takes the workspace's history if it is isolated, and runs its startup in the workspace directory when the workspace sets `startup_in_new_panes`. With `exit_with_startup`, the startup replaces the pane's shell, as it does in a new pane. `rex do workspace_join workspace=<name> -s <session> -b <block>` joins the newest running session of that workspace without the picker.
+**Join Workspace…** lets a pane outside a workspace session work in a running workspace. Run it from the pane and pick a workspace session (the newest are listed first). If the pane's shell is idle at a prompt, Rex presses Enter in it so the join takes effect at once. If a program is running, nothing is sent and the join takes effect at the next prompt, so press Enter when it finishes. Rex can't see text you've typed at the prompt but not run, so that Enter runs it. Clear the prompt first. On joining, the pane prints `Joined the workspace <name>.`, takes the workspace's history if it is isolated, and runs its startup in the workspace directory when the workspace sets `startup_in_new_panes`. The same `exit_with_startup` rules apply as in a new pane. `rex do workspace_join workspace=<name> -s <session> -b <block>` joins the newest running session of that workspace without the picker.
 
 **Leave Workspace** undoes it, pressing Enter the same way: the pane prints `Left the workspace.` and returns to its own history. A pane also leaves when the workspace session closes. It can't join the workspace session it's already in.
 
@@ -207,7 +208,7 @@ Saved panes reopen in the workspace's shell. An existing workspace's explicit `s
 
 Run **Resume Workspace Services** from the command palette, or `rex do resume_workspace_services --json`, from the workspace's session after a server restart. For each entry in `resume_services` it checks the port, skips services already listening in their designated pane, and reports listeners elsewhere as conflicts. When a service's pane is idle at a prompt, meaning its foreground process is the workspace's shell, Rex types the command into it: a check of the pane's `environment`, a `cd` to the workspace directory, then the command. Check the pane output for the result.
 
-Rex can't see a command you've typed at the prompt but not run, so clear the prompt before resuming. Otherwise the resume text is appended to it. The text starts with a space, which keeps it out of fish history, out of zsh history with `setopt hist_ignore_space`, and out of bash history with `HISTCONTROL=ignorespace`.
+Rex can't see a command you've typed at the prompt but not run, so clear the prompt before resuming. Otherwise the resume text is appended to it. The PowerShell hook filters marked resume commands through PSReadLine. The text starts with a space, which keeps it out of fish history, out of zsh history with `setopt hist_ignore_space`, and out of bash history with `HISTCONTROL=ignorespace`.
 
 ## Actions
 
@@ -241,6 +242,8 @@ Set `shell` in a workspace file, or the plugin's `shell` option, to choose which
 
 ## State and cleanup
 
+On Windows, the watcher removes records, joins and PSReadLine history from `%LOCALAPPDATA%\rex\state\workspaces`. The hook switches files at the next prompt. It uses PSReadLine’s internal file reader to restore Up recall, with an in-memory fallback. For `SaveAtExit` it flushes pending history before switching. If the installed PSReadLine lacks the save method, the hook warns and leaves the current history in place.
+
 On macOS, session records and history markers live in `${XDG_STATE_HOME:-~/.local/state}/rex/workspaces/`. Isolated histories live in fish's data directory (`${XDG_DATA_HOME:-~/.local/share}/fish`) for fish, and in the state directory's `history/` subdirectory for zsh and bash. All are named after the Rex session (`ws_<session>`). Join files live in the state directory's `joins/` subdirectory, one per joined pane, named after the pane's block ID and holding the joined session's `ws_<session>`. A background watcher removes a session's files, and the join files that point at it, when the session closes. **Preview Workspace History Cleanup** lists any left behind.
 
 A pane still using a closed session's isolated history, such as one that joined it, stops writing that history at once, so the deleted file stays deleted. A command typed before the pane's next prompt stays in memory only, and the prompt returns the pane to its own history. fish 4 does this through `fish_should_add_to_history`, wrapping your own definition if you have one. bash does it with an `EXIT` trap, which is skipped if the shell already has one.
@@ -270,7 +273,7 @@ It also runs inside Rex, against the real API:
 rex do tests/workspaces_spec.lua
 ```
 
-CI runs the standalone spec under LuaJIT and Lua 5.4, and checks every hook and bootstrap file with `fish -n`, `zsh -n`, and `bash -n`.
+Windows CI parses the PowerShell scripts and runs `tests/windows_hook.ps1`. The live integration test also runs when the runner has Rex installed. Linux CI runs the standalone spec under LuaJIT and Lua 5.4 and checks the Unix hooks and bootstrap files with `fish -n`, `zsh -n`, and `bash -n`.
 
 ### Rex API types
 

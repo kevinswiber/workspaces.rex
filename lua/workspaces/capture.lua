@@ -5,7 +5,7 @@ local util = require("workspaces.util")
 local function read_optional(path)
   local file, err = io.open(path, "r")
   if not file then
-    if platform.windows and not platform.file(path) then
+    if platform.windows and err and err:find("cannot find", 1, true) then
       return nil
     end
     if err and err:find("no such file or directory", 1, true) then
@@ -127,7 +127,7 @@ function M.write(store, target)
         read_optional(target.path) == target.original,
         "The workspace file changed while it was open. Try saving again."
       )
-      assert(os.rename(tmp, target.path))
+      assert(platform.rename(tmp, target.path))
     end
   end)
   os.remove(tmp)
@@ -340,11 +340,12 @@ end
 -- Prepares a new isolated history: a copy of the shell's shared history when
 -- the workspace inherits it, then the seed. Returns the times that separate
 -- inherited, seeded, and session commands.
-function M.prepare_history(store, key, history, shell)
+function M.prepare_history(store, key, history, shell, prepared)
   shell = shell or "fish"
   local started = os.time()
   local path = store.history_file(shell, key)
-  if shell ~= "fish" then
+  local inherited = 0
+  if shell ~= "fish" and not prepared then
     store.private_dir(store.state)
     store.private_dir(store.history)
   end
@@ -357,6 +358,7 @@ function M.prepare_history(store, key, history, shell)
       -- Give untimed entries a time before the session, so that the shell
       -- doesn't write them again as new and Save History labels them inherited.
       local entries = M.parse_history(shell, read_optional(shared) or "")
+      inherited = #entries
       for _, entry in ipairs(entries) do
         entry.time = entry.time or started - 1
       end
@@ -372,6 +374,9 @@ function M.prepare_history(store, key, history, shell)
     end
   end
   M.seed_history(store, key, history.seed, shell)
+  if shell == "powershell" then
+    return { history_key = key, inherited_count = inherited, seeded_count = #(history.seed or {}) }
+  end
   return { history_started = started, history_seeded = os.time() }
 end
 
@@ -391,6 +396,7 @@ local function read_history(store, key, shell)
   local seen = {}
   for i = #parsed, 1, -1 do
     local entry = parsed[i]
+    entry.position = i
     if not seen[entry.command] then
       seen[entry.command] = true
       entries[#entries + 1] = entry
@@ -470,7 +476,13 @@ function M.pick_history(store, id, seed)
   for _, entry in ipairs(read_history(store, key, shell)) do
     local time, command = entry.time, entry.command
     local group, subtitle = 1, nil
-    if not time and shell ~= "fish" and shell ~= "powershell" then
+    if shell == "powershell" and record.history_key == key then
+      if entry.position <= record.inherited_count then
+        group, subtitle = 3, "Inherited from shared history"
+      elseif entry.position <= record.inherited_count + record.seeded_count then
+        group, subtitle = 2, "From the workspace seed"
+      end
+    elseif not time and shell ~= "fish" and shell ~= "powershell" then
       -- zsh and bash write times only with extended history or HISTTIMEFORMAT,
       -- which the hooks turn on for isolated history. Untimed lines were inherited.
       group, subtitle = 3, "Inherited from shared history"

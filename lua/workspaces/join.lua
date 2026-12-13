@@ -100,7 +100,7 @@ function M.write(store, block_id, key)
   file = assert(io.open(pending, "w"))
   assert(file:write(key, "\n"))
   assert(file:close())
-  local ok, err = os.rename(pending, path)
+  local ok, err = platform.rename(pending, path)
   if not ok then
     os.remove(pending)
     error(err, 0)
